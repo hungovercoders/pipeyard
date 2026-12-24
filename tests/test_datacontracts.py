@@ -87,16 +87,16 @@ def test_the_example_contract_is_valid_and_keeps_fields_pipeyard_does_not_use():
     ("change", "expected"),
     [
         (lambda d: d.update(apiVersion="v2.2.2"), "ODCS v2 is not supported"),
-        (lambda d: d.update(apiVersion="3"), "apiVersion: String should match"),
-        (lambda d: d.update(kind="Dataset"), "kind: Input should be 'DataContract'"),
-        (lambda d: d.pop("id"), "id: Field required"),
-        (lambda d: d.pop("version"), "version: Field required"),
-        (lambda d: d.pop("schema"), "schema: Field required"),
+        (lambda d: d.update(apiVersion="3"), "apiVersion: must be an ODCS v3 version, like v3.2.0"),
+        (lambda d: d.update(kind="Dataset"), "kind: must be 'DataContract'"),
+        (lambda d: d.pop("id"), "id: is required"),
+        (lambda d: d.pop("version"), "version: is required"),
+        (lambda d: d.pop("schema"), "schema: is required"),
         (lambda d: d["schema"][0].update(name="orders"), "no object named 'transactions'"),
         (lambda d: d["schema"][0].update(properties=[]), "list at least one property"),
         (
             lambda d: d["schema"][0]["properties"][0].update(logicalType="text"),
-            "schema.0.properties.0.logicalType: Input should be 'string', 'date'",
+            "schema.0.properties.0.logicalType: must be 'string', 'date'",
         ),
         (
             lambda d: d["schema"][0]["properties"].append({"name": "ts"}),
@@ -299,9 +299,7 @@ def test_ui(client, example_yaml):
         return client.post("/datasets/transactions/contract", content=urlencode({"yaml": text}))
 
     bad = post(BASE.replace("kind: DataContract", "kind: Nope"))
-    assert (
-        bad.status_code == 422 and "kind: Input should be" in bad.text and "kind: Nope" in bad.text
-    )
+    assert bad.status_code == 422 and "kind: must be" in bad.text and "kind: Nope" in bad.text
 
     saved = post(BASE.replace("\n", "\r\n"))  # browsers send CRLF
     assert saved.status_code == 303 and saved.headers["location"] == "/datasets/transactions"
