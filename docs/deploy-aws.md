@@ -147,7 +147,9 @@ edits, not with runs. Old revisions are left in place: removing them would need 
 permission over every task definition in the account.
 
 **A single pipeyard task.** A redeploy causes a brief gap in the UI. Runs in flight are
-not lost: their records are in S3 and are settled on the next read.
+not lost: their records are in S3, and the new task settles them within seconds of
+starting. A scheduled run whose time falls in the gap starts when the task is back.
+Schedules assume one task: two would each start the run.
 
 ## Tear down
 

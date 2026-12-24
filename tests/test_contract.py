@@ -62,7 +62,7 @@ def test_defaults():
             VALID + "timeout_seconds: 99999",
             "timeout_seconds: must be 3000 or less",
         ),
-        (VALID + "schedule: daily", "schedule: is not a setting pipeyard knows"),
+        (VALID + "priority: high", "priority: is not a setting pipeyard knows"),
         (VALID + "reports: [{name: r, dataset: d}]", "reports.0.image: is required"),
         (VALID + "reports: [{name: r, image: i}]", "reports.0.dataset: is required"),
         (
@@ -136,7 +136,7 @@ name: Bad Name
 image: "my image"
 cpu: 300
 timeout_seconds: 0
-schedule: daily
+priority: high
 outputs: []
 inputs: {dataset: a}
 reports:
@@ -154,7 +154,7 @@ def test_one_answer_lists_every_problem_including_combinations():
         "name: must be lowercase letters, digits and dashes",
         "image: must not contain spaces",
         "timeout_seconds: must be 1 or more",
-        "schedule: is not a setting pipeyard knows",
+        "priority: is not a setting pipeyard knows",
         "outputs: needs at least 1, but has 0 entries",
         "inputs: must be a list",
         "reports.0.dataset: must be lowercase letters, digits and underscores",

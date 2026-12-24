@@ -36,6 +36,11 @@ spot, so a page you are watching updates sooner. Nobody has to look at a run for
 settled, and because the runner is asked rather than a list kept in memory, runs started
 before a restart are picked up too. There is still no worker process or queue to operate.
 
+**The same sweep is the clock for schedules.** Once a minute it reads which pipelines have
+a `schedule` and starts a run for any whose time has come. It keeps no list of what it has
+run: a scheduled time counts as done once a run of that pipeline has started since it, so
+a restart neither repeats a run nor forgets one. In AWS this needs no EventBridge rule.
+
 **The run record is the source of truth.** Your container writes the data and the manifest,
 but only pipeyard writes the run record, and the datasets page counts *only* the runs it
 recorded as succeeded. When a run crashes, times out or writes a bad manifest, pipeyard

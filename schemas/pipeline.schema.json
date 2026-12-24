@@ -191,6 +191,20 @@
       ],
       "default": null,
       "description": "Which runs to keep. Without it, every run is kept."
+    },
+    "schedule": {
+      "anyOf": [
+        {
+          "maxLength": 100,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "When to run it without being asked: a five-field cron expression, in UTC. For example '0 6 * * *' runs at 06:00 UTC every day.",
+      "title": "Schedule"
     }
   },
   "required": [

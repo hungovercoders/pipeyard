@@ -310,6 +310,15 @@ class PipeyardStack(Stack):
                 actions=["sts:AssumeRole", "sts:TagSession"], resources=[run_role.role_arn]
             )
         )
+        # To find the pipelines with a schedule, pipeyard lists which orgs exist: the names
+        # directly under orgs/ and nothing inside one. Everything else it does as an org.
+        control_role.add_to_principal_policy(
+            iam.PolicyStatement(
+                actions=["s3:ListBucket"],
+                resources=[bucket.bucket_arn],
+                conditions={"StringEquals": {"s3:prefix": "orgs/", "s3:delimiter": "/"}},
+            )
+        )
         control_role.add_to_principal_policy(
             iam.PolicyStatement(
                 actions=["ecs:RegisterTaskDefinition", "ecs:DescribeTaskDefinition"],

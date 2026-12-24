@@ -69,6 +69,12 @@ def image_facet(image: str | None, digest: str | None) -> dict:
     }
 
 
+def nominal_time_facet(when: datetime) -> dict:
+    """The time a scheduled run was for, which is not quite when it started."""
+    stamp = when.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return _facet("1-0-1/NominalTimeRunFacet", nominalStartTime=stamp)
+
+
 def error_facet(message: str) -> dict:
     # The run is a container in any language, so there is no language to report.
     return _facet("1-0-1/ErrorMessageRunFacet", message=message, programmingLanguage="unknown")

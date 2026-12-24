@@ -39,6 +39,7 @@ from .lineage import (
     error_facet,
     image_facet,
     job_type_facet,
+    nominal_time_facet,
     schema_facet,
     statistics_facet,
 )
@@ -70,6 +71,7 @@ FARGATE_REPORT_PORT = 8080
 API_VERSION = "0.1.0"
 HISTORY_SHOWN = 20  # saved copies of a contract listed
 RECHECK_RUNS = 50  # runs checked by one recheck, newest first
+SCHEDULE_LATE = timedelta(hours=1)  # how long after its time a scheduled run may still start
 LOG_LINES = 500  # of a run's output, kept with it
 USAGE_SAVE_SECONDS = 60  # how often a report's last use is written to S3, at most
 SWEEP_SECONDS = 15  # how often finished runs and idle report apps are looked for
@@ -110,7 +112,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
                 log.exception("adopt_reports failed")
             while True:
                 await asyncio.sleep(SWEEP_SECONDS)
-                for sweep in (settle_runs, save_usage, sweep_idle):
+                for sweep in (settle_runs, run_schedules, save_usage, sweep_idle):
                     try:
                         await run_in_threadpool(sweep)
                     except Exception:  # noqa: BLE001 - keep sweeping whatever one pass hits
@@ -451,6 +453,9 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             when=run.started_at,
             inputs=run_inputs(run.org_id, spec),
             outputs=[lineage.dataset(run.org_id, run.dataset)],
+            run_facets=(
+                {"nominalTime": nominal_time_facet(run.scheduled_for)} if run.scheduled_for else {}
+            ),
         )
         lineage.emit(run.org_id, run.run_id, event)
 
@@ -763,7 +768,9 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             env["AWS_ENDPOINT_URL"] = settings.runner_s3_endpoint_url
         return env
 
-    def trigger(org_id: str, spec: PipelineSpec) -> RunRecord:
+    def trigger(
+        org_id: str, spec: PipelineSpec, scheduled_for: datetime | None = None
+    ) -> RunRecord:
         run_id = contract.new_run_id()
         dataset = spec.output_dataset
         output_uri = storage.uri(contract.output_prefix(org_id, dataset, run_id))
@@ -780,6 +787,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             timeout_seconds=spec.timeout_seconds,
             output_uri=output_uri,
             image=spec.image,
+            scheduled_for=scheduled_for,
         )
         try:
             job = Job(spec.name, spec.image, spec.cpu, spec.memory, spec.timeout_seconds)
@@ -795,6 +803,59 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         if run.status == "failed":
             emit_run_end(run, [])
         return run
+
+    # --- schedules --------------------------------------------------------------------
+    # The clock is the sweep. Nothing is remembered between passes but what S3 holds: a
+    # scheduled time has been dealt with once a run of the pipeline has started since it.
+
+    scheduled_specs: dict[tuple[str, str], tuple[datetime, PipelineSpec | None]] = {}
+    schedule_state: dict = {"minute": None, "handled": {}}
+
+    def run_schedules(now: datetime | None = None) -> list[str]:
+        """Start the runs whose scheduled time has come. Returns their ids.
+
+        A time is run as soon after it as possible, up to SCHEDULE_LATE afterwards: late if
+        pipeyard was down, or if the pipeline's previous run was still going. Only the most
+        recent time counts, so several missed in a row make one run, not a burst.
+        """
+        now = now or datetime.now(UTC)
+        minute = now.replace(second=0, microsecond=0)
+        if schedule_state["minute"] == minute:
+            return []  # schedules are to the minute; the sweep comes round more often
+        schedule_state["minute"] = minute
+        handled, started = schedule_state["handled"], []
+        for org_id in storage.list_orgs():
+            runs = None
+            for name, saved in storage.pipeline_times(org_id).items():
+                key = (org_id, name)
+                if scheduled_specs.get(key, (None, None))[0] != saved:
+                    try:
+                        scheduled_specs[key] = (saved, storage.get_pipeline(org_id, name))
+                    except ContractError:  # saved under rules that have since been tightened
+                        scheduled_specs[key] = (saved, None)
+                spec = scheduled_specs[key][1]
+                if spec is None or not spec.schedule:
+                    continue
+                due = contract.cron_previous(spec.schedule, now)
+                # Not times from before the pipeline was last saved: registering a pipeline
+                # must not run it at once for a time that had already gone by.
+                if (
+                    due is None
+                    or due < now - SCHEDULE_LATE
+                    or due <= saved
+                    or handled.get(key) == due
+                ):
+                    continue
+                runs = list_runs(org_id) if runs is None else runs
+                mine = [r for r in runs if r["pipeline"] == name]
+                if any(r["status"] == "running" for r in mine):
+                    continue  # never two at once; look again on the next pass
+                if not any(r["started_at"] >= due for r in mine):
+                    started.append(trigger(org_id, spec, scheduled_for=due).run_id)
+                handled[key] = due
+        return started
+
+    app.state.run_schedules = run_schedules
 
     # --- report apps ------------------------------------------------------------------
     # A report is a web app in a container. One instance per report at a time: started on
@@ -1274,6 +1335,9 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             org_id,
             nav="pipelines",
             spec=spec,
+            next_run=contract.cron_next(spec.schedule, datetime.now(UTC))
+            if spec.schedule
+            else None,
             runs=list_runs(org_id, name),
             reports=[report_view(spec, r, report_app(org_id, name, r.slug)) for r in spec.reports],
             flow=dataset_lineage(org_id, spec.output_dataset, storage.list_pipelines(org_id)),

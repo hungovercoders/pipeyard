@@ -25,7 +25,7 @@ sharper [video file](docs/demo.mp4) to download.
    starts your report container, points it at the data, and passes the signed-in browser
    through to it. A few minutes after the last person leaves, it stops the container.
 
-That is the whole product. There is no database, no scheduler and no SDK to import. A
+That is the whole product. There is no database, no scheduler to operate and no SDK to import. A
 pipeline container reads two environment variables and writes files to S3. A report
 container listens on a port.
 
@@ -235,7 +235,6 @@ tradeoff with its fix.
 
 v0 is deliberately small. These are known gaps, not oversights:
 
-- Schedules: runs are triggered by hand
 - Reports that stay up longer than 50 minutes at a stretch (they restart when reopened)
 - Built-in SQL or chart reports: a report is always your own container
 - Data contract service levels (freshness and the like), and rules across more than one run

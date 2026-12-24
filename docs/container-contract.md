@@ -39,6 +39,7 @@ outputs:
   - dataset: transactions          # ^[a-z][a-z0-9_]{0,62}$ ; exactly one in v0
 inputs:                            # optional; at most one in v0
   - dataset: raw_events
+schedule: "0 6 * * *"              # optional; cron, in UTC. Without it, runs are started by hand
 retention:                         # optional; without it every run is kept
   runs: 30                         # keep the newest 30 successful runs
   days: 90                         # and drop any run that finished over 90 days ago
@@ -79,6 +80,39 @@ YAML is valid:
   the moment of the trigger, and the task needs time to start before the timeout counts.
 - `lifetime_seconds` is capped at 3000 for the same reason.
 - Report names must be unique within a pipeline.
+
+### Schedule
+
+Give `schedule` a five-field cron expression and pipeyard starts a run at each of its
+times, with nobody asking. Without it, runs start when someone presses **Trigger run** or
+calls the API, and both still work on a scheduled pipeline.
+
+```yaml
+schedule: "0 6 * * *"       # 06:00 every day
+schedule: "*/15 * * * *"    # every 15 minutes
+schedule: "30 7 * * 1-5"    # 07:30, Monday to Friday
+schedule: "0 0 1 * *"       # midnight on the first of each month
+```
+
+The fields are minute, hour, day of month, month and day of week (0 or 7 is Sunday). Each
+takes a number, a range (`1-5`), a list (`1,15`), `*`, or a step (`*/15`, `9-17/2`). Names
+such as `mon` or `jan` are not understood. As in cron, if both a day of month and a day of
+week are given, the run happens when either matches.
+
+- **Times are UTC.** There is no time zone setting.
+- **To the minute, a few seconds late.** pipeyard looks once a minute, so a run starts up
+  to about 15 seconds after its time.
+- **Never two at once.** If the pipeline's previous run is still going at a scheduled
+  time, the new run waits and starts when it has finished.
+- **Late, up to an hour.** A run held up that way, or missed because pipeyard was not
+  running, starts as soon as it can if that is within an hour of its time. After an hour
+  it is skipped. Only the most recent time is made up, so a long gap produces one run,
+  not one for every time missed.
+- **Saving the pipeline does not run it.** A time that had already passed when you
+  registered or edited the pipeline is not made up.
+
+A scheduled run records the time it was for (`scheduled_for`), which the runs table shows,
+and its lineage START event carries it as the standard `nominalTime` facet.
 
 ### Retention
 
