@@ -165,10 +165,19 @@ class RunOutput:
     VIEW = "run_output"
 
     def __init__(
-        self, settings: Settings, org_id: str, dataset: str, run_id: str, timeout: float = 30
+        self,
+        settings: Settings,
+        org_id: str,
+        dataset: str,
+        run_id: str,
+        timeout: float = 30,
+        also: tuple[str, ...] = (),
     ):
+        """``also`` names other runs of the dataset to read with this one: the committed
+        ones, for rules that look at the whole dataset. The view keeps its name."""
         self.con, root = _connect(settings, org_id)
-        files = _lit(f"{root}datasets/{dataset}/run={run_id}/*.parquet")
+        globs = [f"{root}datasets/{dataset}/run={r}/*.parquet" for r in (run_id, *also)]
+        files = "[" + ", ".join(_lit(g) for g in globs) + "]"
         self.con.execute(
             f"CREATE VIEW {self.VIEW} AS SELECT * FROM read_parquet({files}, "
             "union_by_name = true, hive_partitioning = false)"

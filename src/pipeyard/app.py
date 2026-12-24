@@ -370,6 +370,35 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         text = storage.get_data_contract(org_id, dataset)
         return datacontract.parse(text, dataset) if text is not None else None
 
+    def check_run(dc, org_id: str, dataset: str, run_id: str) -> tuple[list, list, list]:
+        """Check one run's output against a contract: (problems, warnings, assertions).
+
+        Rules of dataset scope are checked on the run together with every other committed
+        run. The run list is read as it is saved: settling a run must not settle others.
+        """
+        wide = any(r.scope == "dataset" and not r.skipped for r in datacontract.rules(dc, dataset))
+        with query.RunOutput(settings, org_id, dataset, run_id) as out:
+            if not wide:
+                return datacontract.check_all(dc, dataset, out)
+            others = tuple(
+                r["run_id"]
+                for r in query.list_runs(settings, org_id)
+                if r["dataset"] == dataset and r["status"] == "succeeded" and r["run_id"] != run_id
+            )
+            with query.RunOutput(settings, org_id, dataset, run_id, also=others) as whole:
+                return datacontract.check_all(dc, dataset, out, whole)
+
+    def freshness(dc, updated_at: datetime | None) -> dict | None:
+        """Whether a dataset is as fresh as its contract says it should be."""
+        expected = datacontract.freshness(dc)
+        if expected is None:
+            return None
+        view = {"expected_every": expected["every"], "note": expected.get("note"), "stale": None}
+        if expected["seconds"] is not None:
+            due = updated_at + timedelta(seconds=expected["seconds"]) if updated_at else None
+            view |= {"due_by": due, "stale": due is None or due < datetime.now(UTC)}
+        return view
+
     def contract_history(org_id: str, dataset: str) -> list[dict]:
         """Every saved copy of the dataset's contract, newest first."""
         current = storage.get_data_contract(org_id, dataset)
@@ -412,8 +441,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         results = []
         for r in committed[:RECHECK_RUNS]:
             try:
-                with query.RunOutput(settings, org_id, dataset, r["run_id"]) as out:
-                    problems, warnings, _ = datacontract.check_all(dc, dataset, out)
+                problems, warnings, _ = check_run(dc, org_id, dataset, r["run_id"])
             except query.duckdb.Error as e:
                 problems, warnings = [f"could not be checked: {str(e).splitlines()[0]}"], []
             results.append(
@@ -446,8 +474,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             return None, []
         run.contract_version = dc.version
         try:
-            with query.RunOutput(settings, run.org_id, run.dataset, run.run_id) as out:
-                problems, warnings, assertions = datacontract.check_all(dc, run.dataset, out)
+            problems, warnings, assertions = check_run(dc, run.org_id, run.dataset, run.run_id)
         except query.duckdb.Error as e:
             problem = str(e).splitlines()[0]
             return f"could not check the run against its data contract: {problem}", []
@@ -727,11 +754,14 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
                 {"dataset": name, "runs": 0, "row_count": 0, "schema": [], "updated_at": None},
             )
             try:
-                entry["contract"] = contract_view(name, load_data_contract(org_id, name))
+                dc = load_data_contract(org_id, name)
+                entry["contract"] = contract_view(name, dc)
             except ContractError:
                 continue  # stored before a rule tightened: show the dataset without it
+            entry["freshness"] = freshness(dc, entry["updated_at"])
         for entry in listed.values():
             entry.setdefault("contract", None)
+            entry.setdefault("freshness", None)
         return sorted(listed.values(), key=lambda d: d["dataset"])
 
     settled: set[str] = set()  # runs the sweep need not read again

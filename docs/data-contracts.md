@@ -185,11 +185,61 @@ By default a rule that is not met fails the run. Give it `severity: warning` (or
 and the run succeeds, with the unmet rule recorded on the run as a warning and shown next
 to it in the UI. Use this for things worth a look that should not block the data.
 
-### Scope: one run at a time
+### Scope: one run, or the whole dataset
 
-Every rule is evaluated on the run being checked, on its own. `rowCount` is the rows *that
-run* wrote, and `unique` means unique *within that run*. A value repeated across two
-different runs is not caught.
+By default every rule is evaluated on the run being checked, on its own. `rowCount` is the
+rows *that run* wrote, and `unique` means unique *within that run*: a value repeated across
+two different runs is not caught.
+
+To check a rule over the whole dataset, give it dataset scope. The standard has no key for
+this, so it goes in the rule's `customProperties`, its place for anything of your own:
+
+```yaml
+properties:
+  - name: transaction_id
+    logicalType: string
+    quality:
+      - name: ids never repeat
+        metric: duplicateValues
+        mustBe: 0
+        customProperties:
+          - property: scope
+            value: dataset          # the default is run
+```
+
+The rule is then evaluated on the run being checked **together with every run already
+committed to the dataset**. A run that repeats a value from an earlier run fails, and adds
+nothing. This works for ready-made metrics and for SQL rules, where `run_output` then
+means the whole dataset. The dataset page shows such a rule as "across the whole dataset".
+
+- `unique: true` and `primaryKey` on a column stay within one run. For uniqueness across
+  runs, use a `duplicateValues` rule as above.
+- A dataset-scoped rule reads the whole dataset each time a run finishes, within the same
+  30-second limit as every check. Keep `retention` in mind for datasets that grow.
+- With **Recheck existing runs**, a dataset-scoped rule gives the same answer for every
+  run, because it is about the dataset as it is now.
+
+## Freshness
+
+A contract can say how often new data is expected, with the standard's `frequency`
+service level:
+
+```yaml
+slaProperties:
+  - property: frequency
+    value: 1
+    unit: d            # min, h, d, w or y, and their longer spellings
+```
+
+pipeyard then compares that with the dataset's latest successful run. A dataset with no
+successful run inside the stated period is marked **stale** in the datasets list and on
+its page, which also shows when it became, or will become, stale. `GET /api/datasets`
+carries the same in each dataset's `freshness` (`expected_every`, `due_by`, `stale`).
+
+Freshness is something pipeyard reports, not something it enforces: it never fails a run.
+A unit or value pipeyard cannot read is shown as "not monitored" and flags nothing. Other
+service levels (`latency`, `retention`, `timeOfAvailability` and the rest) are stored and
+not acted on.
 
 ### Rules that are stored but not run
 
@@ -238,9 +288,10 @@ want a run gone, delete it from its pipeline's page.
 
 ## What is not enforced yet
 
-- **Across runs.** Rules look at one run at a time, so uniqueness or totals over the whole
-  dataset are not checked.
-- **Service levels** (`slaProperties`, such as freshness) are not monitored.
+- **Service levels other than `frequency`.** Freshness is monitored; `latency`,
+  `retention`, `timeOfAvailability` and the rest are stored only.
+- **No alert when a dataset goes stale.** It is flagged where you look, and in the API;
+  nothing is sent anywhere.
 - **`logicalTypeOptions`** (formats, minimums, patterns) are not applied; use a quality
   rule instead.
 - **`text` and `custom` rules** are stored and shown, not run.
