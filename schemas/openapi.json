@@ -349,6 +349,23 @@
         }
       }
     },
+    "/api/lineage": {
+      "get": {
+        "summary": "Lineage",
+        "description": "Every pipeline, dataset and report in the org, and what flows between them.",
+        "operationId": "api_lineage_api_lineage_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/datasets/{dataset}/lineage": {
       "get": {
         "summary": "Dataset Lineage",

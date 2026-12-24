@@ -171,6 +171,7 @@ Everything the UI does is available as JSON. Send `Authorization: Bearer <token>
 | `GET /api/runs/{run_id}` | One run. Poll this until `status` is no longer `running`. |
 | `GET /api/runs/{run_id}/lineage` | The [OpenLineage](lineage.md) events recorded for a run or a report start |
 | `GET /api/datasets/{dataset}/lineage` | What writes a dataset and what reads it |
+| `GET /api/lineage` | The whole org as nodes and edges, with where the latest runs and the YAML disagree |
 | `GET /api/runs/{run_id}/logs` | What the run's container printed, as plain text: live while it runs, then its last 500 lines |
 | `DELETE /api/runs/{run_id}` | Remove a run with its data and lineage events. 409 while it is running. |
 | `GET /api/datasets` | Datasets, with row counts, schema and contract summary |

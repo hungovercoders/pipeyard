@@ -23,6 +23,21 @@ The diagram is drawn from what your `pipeline.yaml` files declare (`inputs`, `ou
 each report's `dataset`), so it is complete even for things that have never run. The same
 information is available from `GET /api/datasets/{dataset}/lineage`.
 
+### The whole chain
+
+![Every pipeline, dataset and report in an org, left to right](lineage-graph.png)
+
+**Lineage** in the top bar shows everything in the org at once: each pipeline, the dataset
+it writes, whatever reads that, and so on to the end of the chain. A table underneath
+lists the same steps one per row. `GET /api/lineage` returns it as nodes and edges.
+
+This page also checks the YAML against what happened. For each pipeline it reads the
+lineage event of the latest run and compares what that run read and wrote with what the
+pipeline declares now. Where they differ, because the YAML was edited after the run, the
+line is dashed and the table says which side it is on: *declared, but the latest run did
+not do this*, or *the latest run did this, but it is no longer declared*. Both settle when
+the pipeline next runs.
+
 ## Lineage for other tools: OpenLineage
 
 pipeyard also describes what it runs in [OpenLineage](https://openlineage.io), the open standard
@@ -139,9 +154,11 @@ that is unavailable never fails or delays a run, and the events are still in S3.
 
 ## Limits
 
-- **The diagram inside pipeyard shows declared lineage, one step each way.** It comes from
-  the pipeline definitions, not from the recorded events, and shows direct writers and
-  readers rather than the whole chain at once.
+- **Only the latest run is compared.** The whole-chain page checks each pipeline's most
+  recent run against its YAML; it is not a history of how lineage changed. The diagrams
+  on dataset and pipeline pages show declared lineage only, one step each way.
+- **Datasets nothing declares are not drawn.** A dataset whose pipeline was deleted is
+  still listed under Datasets, but has no place in the diagram.
 - **Not tested against a real lineage tool.** The events validate against the official
   OpenLineage JSON schemas, and pipeyard has been run posting to a stand-in HTTP server, but
   nobody has yet pointed it at Marquez or another product.

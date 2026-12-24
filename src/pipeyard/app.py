@@ -39,7 +39,9 @@ from .lineage import (
     error_facet,
     image_facet,
     job_type_facet,
+    layout,
     nominal_time_facet,
+    org_graph,
     schema_facet,
     statistics_facet,
 )
@@ -1189,6 +1191,30 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         ]
         return {"dataset": dataset, "written_by": writers, "read_by": readers}
 
+    def org_lineage(org_id: str) -> dict:
+        """The org's whole lineage: declared by its pipelines, checked against their last runs."""
+        latest: dict[str, dict] = {}
+        for run in list_runs(org_id):
+            latest.setdefault(run["pipeline"], run)
+
+        def names(datasets: list[dict]) -> list[str]:
+            return [d["name"].rsplit("/", 1)[-1] for d in datasets]
+
+        recorded = {}
+        for name, run in latest.items():
+            events = storage.list_lineage_events(org_id, run["run_id"])
+            if events:  # the START event says what the run was given to read and write
+                recorded[name] = {
+                    "inputs": names(events[0]["inputs"]),
+                    "outputs": names(events[0]["outputs"]),
+                }
+        return org_graph(storage.list_pipelines(org_id), recorded)
+
+    @app.get("/api/lineage")
+    def api_lineage(org_id: Org):
+        """Every pipeline, dataset and report in the org, and what flows between them."""
+        return org_lineage(org_id)
+
     @app.get("/api/datasets/{dataset}/lineage")
     def api_dataset_lineage(org_id: Org, dataset: DatasetName):
         """What writes this dataset and what reads it."""
@@ -1275,6 +1301,12 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
     @app.get("/", response_class=HTMLResponse)
     def home():
         return RedirectResponse("/pipelines", status_code=303)
+
+    @app.get("/lineage", response_class=HTMLResponse)
+    def ui_lineage(request: Request, org_id: Org):
+        graph = layout(org_lineage(org_id))
+        labels = {n["id"]: n for n in graph["nodes"]}
+        return page(request, "lineage.html", org_id, nav="lineage", graph=graph, labels=labels)
 
     @app.get("/pipelines", response_class=HTMLResponse)
     def ui_pipelines(request: Request, org_id: Org):
