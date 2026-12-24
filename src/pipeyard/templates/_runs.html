@@ -14,7 +14,8 @@
       <td>{{ r.started_at.strftime("%Y-%m-%d %H:%M:%S") }}</td>
       <td class="num">{% if r.finished_at %}{{ (r.finished_at - r.started_at).total_seconds() | round(1) }} s{% else %}–{% endif %}</td>
       <td class="num">{{ "{:,}".format(r.row_count) if r.row_count is not none else "–" }}</td>
-      <td class="num">{% if r.status != "running" %}<button class="link danger" hx-post="/pipelines/{{ spec.name }}/runs/{{ r.run_id }}/delete" hx-target="#runs" hx-swap="outerHTML"
+      <td class="num"><a class="logs" href="/runs/{{ r.run_id }}/logs" target="_blank" rel="noopener">Logs</a>
+        {% if r.status != "running" %}<button class="link danger" hx-post="/pipelines/{{ spec.name }}/runs/{{ r.run_id }}/delete" hx-target="#runs" hx-swap="outerHTML"
         hx-confirm="Delete run {{ r.run_id }}{% if r.status == "succeeded" %} and the {{ "{:,}".format(r.row_count or 0) }} rows it wrote{% endif %}?">Delete</button>{% endif %}</td>
     </tr>
     {% endfor %}

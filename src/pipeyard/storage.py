@@ -209,7 +209,18 @@ class Storage:
         """
         self.delete_output(org_id, dataset, run_id)
         self._delete_prefix(org_id, contract.lineage_prefix(org_id, run_id))
-        self._s3(org_id).delete_object(Bucket=self.bucket, Key=contract.run_key(org_id, run_id))
+        s3 = self._s3(org_id)
+        s3.delete_object(Bucket=self.bucket, Key=contract.run_log_key(org_id, run_id))
+        s3.delete_object(Bucket=self.bucket, Key=contract.run_key(org_id, run_id))
+
+    # What a run's container printed, kept when the run is settled (the container is then
+    # removed, and CloudWatch is not somewhere an org's people can look).
+
+    def put_run_log(self, org_id: str, run_id: str, text: str) -> None:
+        self._put(org_id, contract.run_log_key(org_id, run_id), text, "text/plain; charset=utf-8")
+
+    def get_run_log(self, org_id: str, run_id: str) -> str | None:
+        return self._get(org_id, contract.run_log_key(org_id, run_id))
 
     def delete_dataset_files(self, org_id: str, dataset: str) -> None:
         """Anything left under the dataset that no run record accounts for."""

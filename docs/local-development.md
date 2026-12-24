@@ -37,6 +37,10 @@ What to know about it:
   latest build for download, so it cannot be pinned. The image is built once and reused;
   `docker compose build --no-cache aws` fetches the current one, and the build prints the
   version it installed and the one pipeyard was last tested with.
+- **A bucket holds at most 1,000 objects.** The emulator refuses to write more. A run
+  leaves five or six objects (its record, its log, two lineage events, its Parquet and
+  manifest), so that is around 170 runs. Delete old runs or datasets, set `retention` on
+  the pipeline, or restart the emulator to start again.
 - **Your data is in memory.** `task down`, or any restart of the emulator, clears every
   pipeline, run and dataset. Run `task demo` to repopulate.
 - **It speaks HTTPS** on `https://127.0.0.1:9297`, with a certificate it generates each

@@ -266,6 +266,12 @@ A run record (`runs/{run_id}.json`) looks like:
 }
 ```
 
+What your container prints is kept too. When a run is settled, pipeyard saves the last
+500 lines of its output under `orgs/{org_id}/logs/{run_id}.log`, and the **Logs** link on
+each run shows them (or the live output, while the run is going). A failed run's error
+includes the last 15 lines. In AWS the output is read from CloudWatch Logs, so nobody
+needs console access to see why a run failed.
+
 `image` is the reference the pipeline named, which may be a moving tag such as `:latest`.
 `image_digest` is the image that actually ran, so a run can be traced to exact code: the
 registry's digest, or locally the image's id if it was never pushed. It is filled in when

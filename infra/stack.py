@@ -246,6 +246,8 @@ class PipeyardStack(Stack):
                     "PIPEYARD_RUN_TASK_TEMPLATE": template.family,
                     "PIPEYARD_RUN_SUBNETS": ",".join(s.subnet_id for s in vpc.public_subnets),
                     "PIPEYARD_RUN_SECURITY_GROUP": run_security_group.security_group_id,
+                    "PIPEYARD_RUN_LOG_GROUP": run_logs.log_group_name,
+                    "PIPEYARD_RUN_LOG_PREFIX": "run",
                     "PIPEYARD_REPORT_SECURITY_GROUP": report_security_group.security_group_id,
                     "PIPEYARD_SECURE_COOKIES": "true" if certificate else "false",
                 },
@@ -260,6 +262,7 @@ class PipeyardStack(Stack):
             service.service, ec2.Port.tcp(REPORT_PORT), "control plane proxy"
         )
         control_role = service.task_definition.task_role
+        run_logs.grant_read(control_role)  # to show a run's output in the UI
 
         # --- S3 access: ABAC on the org_id session tag ----------------------------------
         # One role for every org. The control plane assumes it with Tags=[org_id=...] and

@@ -54,6 +54,9 @@ class Settings:
     run_role_arn: str = field(default_factory=lambda: _env("PIPEYARD_RUN_ROLE_ARN"))
     run_subnets: str = field(default_factory=lambda: _env("PIPEYARD_RUN_SUBNETS"))
     run_security_group: str = field(default_factory=lambda: _env("PIPEYARD_RUN_SECURITY_GROUP"))
+    # CloudWatch Logs group and stream prefix the run task template logs to.
+    run_log_group: str = field(default_factory=lambda: _env("PIPEYARD_RUN_LOG_GROUP"))
+    run_log_prefix: str = field(default_factory=lambda: _env("PIPEYARD_RUN_LOG_PREFIX", "run"))
     report_security_group: str = field(
         default_factory=lambda: _env("PIPEYARD_REPORT_SECURITY_GROUP")
     )
