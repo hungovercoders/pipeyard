@@ -5,6 +5,7 @@ nowhere else. No route takes an org in its path, query or body.
 """
 
 import asyncio
+import ipaddress
 import logging
 import re
 import threading
@@ -29,7 +30,7 @@ from fastapi.templating import Jinja2Templates
 
 from . import contract, datacontract, proxy, query
 from .auth import COOKIE, LOGIN_COOKIE, Auth, AuthError
-from .config import Settings
+from .config import DEV_SECRET, Settings
 from .contract import ContractError, PipelineSpec, Report, ReportApp, RunRecord
 from .lineage import Lineage, error_facet, job_type_facet, schema_facet, statistics_facet
 from .runner import TIMEOUT_EXIT_CODE, Job, Runner, make_runner
@@ -116,6 +117,40 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
     )
 
     # --- auth -------------------------------------------------------------------------
+
+    if auth.kind == "dev" and settings.dev_secret == DEV_SECRET:
+        # Dev tokens are signed with a secret that is in the source code, so anyone who can
+        # reach this server can sign in as any org. Only this machine may reach it.
+        log.warning(
+            "dev sign-in with the built-in secret: only requests from this machine are "
+            "answered. Set PIPEYARD_DEV_SECRET to serve others."
+        )
+        refusal = (
+            b"pipeyard is in local dev mode with its built-in secret, so it only answers "
+            b"requests from the machine it runs on. To reach it from elsewhere, set "
+            b"PIPEYARD_DEV_SECRET to a secret of your own, or configure real sign-in.\n"
+        )
+
+        def local(scope: dict) -> bool:
+            try:
+                return ipaddress.ip_address((scope.get("client") or ("",))[0]).is_loopback
+            except ValueError:
+                return False
+
+        class LocalOnly:
+            def __init__(self, inner):
+                self.inner = inner
+
+            async def __call__(self, scope, receive, send):
+                if scope["type"] == "lifespan" or local(scope):
+                    return await self.inner(scope, receive, send)
+                if scope["type"] == "websocket":
+                    return await send({"type": "websocket.close", "code": 1008})
+                headers = [(b"content-type", b"text/plain; charset=utf-8")]
+                await send({"type": "http.response.start", "status": 403, "headers": headers})
+                await send({"type": "http.response.body", "body": refusal})
+
+        app.add_middleware(LocalOnly)
 
     def current_org(request: Request) -> str:
         return org_from(request)

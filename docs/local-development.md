@@ -104,6 +104,7 @@ local use; you should rarely need these.
 | `PIPEYARD_DOCKER_NETWORK` | `container:pipeyard-aws` | The `--network` run containers use |
 | `PIPEYARD_REPORT_PORTS` | `8600-8619` | Ports local reports listen on; must match `docker-compose.yml` |
 | `PIPEYARD_DEV_ORG_ID` | `demo` | The org the local stub signs you in as |
+| `PIPEYARD_DEV_SECRET` | built in | Signs the local stub's tokens. The built-in one is public, so while it is in use pipeyard answers only requests from its own machine (others get a 403 that says why). Set a secret of your own to serve other machines. |
 
 ## When something goes wrong
 

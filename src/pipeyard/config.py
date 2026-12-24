@@ -8,6 +8,12 @@ def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default)
 
 
+# Signs local dev tokens. It is public (it is in this file), so anyone can forge a token for
+# any org with it. That is fine on your own machine and nowhere else: while it is in use,
+# pipeyard only answers requests that come from this machine. See app.py.
+DEV_SECRET = "pipeyard-local-dev-secret-not-for-aws"  # noqa: S105
+
+
 @dataclass(frozen=True)
 class Settings:
     # "local": Docker runner, AWS emulator, dev token stub. "aws": Fargate runner, S3, Cognito.
@@ -38,9 +44,7 @@ class Settings:
     # Ports report apps listen on locally; docker-compose.yml publishes the same range.
     report_ports: str = field(default_factory=lambda: _env("PIPEYARD_REPORT_PORTS", "8600-8619"))
     dev_org_id: str = field(default_factory=lambda: _env("PIPEYARD_DEV_ORG_ID", "demo"))
-    dev_secret: str = field(
-        default_factory=lambda: _env("PIPEYARD_DEV_SECRET", "pipeyard-local-dev-secret-not-for-aws")
-    )
+    dev_secret: str = field(default_factory=lambda: _env("PIPEYARD_DEV_SECRET", DEV_SECRET))
 
     # aws mode (all set by the CDK stack)
     cognito_user_pool_id: str = field(default_factory=lambda: _env("PIPEYARD_COGNITO_POOL_ID"))

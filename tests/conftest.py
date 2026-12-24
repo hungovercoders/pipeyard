@@ -140,7 +140,13 @@ class FakeRunner:
 
 @pytest.fixture(scope="session")
 def settings() -> Settings:
-    return Settings(mode="local", bucket=f"pipeyard-test-{uuid.uuid4().hex[:10]}")
+    # A secret of its own: with the built-in one, only loopback clients are answered, and
+    # the test client is not one. tests/test_dev_secret.py covers the built-in secret.
+    return Settings(
+        mode="local",
+        bucket=f"pipeyard-test-{uuid.uuid4().hex[:10]}",
+        dev_secret="a-secret-for-the-tests-and-nothing-else",
+    )
 
 
 @pytest.fixture(scope="session")
