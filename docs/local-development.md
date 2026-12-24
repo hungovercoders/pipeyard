@@ -33,6 +33,10 @@ you run `task up`. That first build downloads about 200 MB.
 
 What to know about it:
 
+- **Its version is whatever AWS published when you built the image.** AWS offers only the
+  latest build for download, so it cannot be pinned. The image is built once and reused;
+  `docker compose build --no-cache aws` fetches the current one, and the build prints the
+  version it installed and the one pipeyard was last tested with.
 - **Your data is in memory.** `task down`, or any restart of the emulator, clears every
   pipeline, run and dataset. Run `task demo` to repopulate.
 - **It speaks HTTPS** on `https://127.0.0.1:9297`, with a certificate it generates each
