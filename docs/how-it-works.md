@@ -53,10 +53,12 @@ One bucket, one prefix per org, seven kinds of object. There is no database.
 ```
 orgs/{org_id}/pipelines/{name}/pipeline.yaml
 orgs/{org_id}/runs/{run_id}.json
+orgs/{org_id}/logs/{run_id}.log
 orgs/{org_id}/datasets/{dataset}/run={run_id}/*.parquet
 orgs/{org_id}/datasets/{dataset}/run={run_id}/_manifest.json
 orgs/{org_id}/reports/{pipeline}/{slug}.json
 orgs/{org_id}/contracts/{dataset}.odcs.yaml
+orgs/{org_id}/contracts/{dataset}/history/{saved_at}.odcs.yaml
 orgs/{org_id}/lineage/{run_id}/1-start.json, 2-complete.json or 2-fail.json
 ```
 
@@ -170,6 +172,8 @@ Everything the UI does is available as JSON. Send `Authorization: Bearer <token>
 | `DELETE /api/datasets/{dataset}` | Remove a dataset: its runs, its files and its contract. 409 while a run is writing to it. |
 | `PUT /api/datasets/{dataset}/contract` | Register or replace a dataset's data contract. The body is an ODCS document. |
 | `GET`, `DELETE /api/datasets/{dataset}/contract` | Read it back as YAML, or remove it |
+| `GET /api/datasets/{dataset}/contract/history` | Every saved version of the contract. [Data contracts](data-contracts.md#changing-a-contract) has the rest: reading one, restoring one. |
+| `POST /api/datasets/{dataset}/contract/recheck` | Check the runs already in the dataset against the contract, and report which do not conform |
 | `GET /api/pipelines/{name}/reports/{slug}` | A report's state: `stopped`, `starting` or `running`, and its URL. `slug` is the report name in lower case with dashes, e.g. `coffee-dashboard`. |
 | `POST /api/pipelines/{name}/reports/{slug}/start` | Start the report's app. Poll the state until it is `running`. |
 | `POST /api/pipelines/{name}/reports/{slug}/stop` | Stop it now |

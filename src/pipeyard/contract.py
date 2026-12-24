@@ -445,5 +445,16 @@ def data_contract_key(org_id: str, dataset: str) -> str:
     return f"{data_contracts_prefix(org_id)}{dataset}.odcs.yaml"
 
 
+CONTRACT_SAVE_ID = r"^\d{8}t\d{12}z$"  # when a contract was saved, to the microsecond
+
+
+def contract_history_prefix(org_id: str, dataset: str) -> str:
+    return f"{data_contracts_prefix(org_id)}{dataset}/history/"
+
+
+def contract_history_key(org_id: str, dataset: str, save_id: str) -> str:
+    return f"{contract_history_prefix(org_id, dataset)}{save_id}.odcs.yaml"
+
+
 def lineage_prefix(org_id: str, run_id: str) -> str:
     return f"{org_prefix(org_id)}lineage/{run_id}/"

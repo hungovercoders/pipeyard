@@ -29,6 +29,7 @@ RUN_COLUMNS = {
     "error": "VARCHAR",
     "image": "VARCHAR",
     "image_digest": "VARCHAR",
+    "contract_version": "VARCHAR",
 }
 MANIFEST_COLUMNS = {
     "dataset": "VARCHAR",

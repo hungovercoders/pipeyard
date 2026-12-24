@@ -216,8 +216,25 @@ The run record keeps the contract version it was checked against.
 ## Changing a contract
 
 Save a new document over the old one; bump `version` so run records show which one applied.
-A change takes effect for runs that finish afterwards. **Runs already in the dataset are
-not rechecked**, so if you tighten a contract, older runs may not meet it.
+A change takes effect for runs that finish afterwards.
+
+**Every saved document is kept.** The contract page lists them under *Saved versions*,
+newest first. Open an old one to read it, and save it to put it back in force. Removing a
+contract stops it being enforced but keeps its saved versions; they go when the dataset is
+deleted.
+
+**Runs already in the dataset are not affected by a change**, so if you add or tighten a
+contract, older runs may not meet it. *Recheck existing runs* on the contract page checks
+the dataset's successful runs (the newest 50) against the contract as it is now and lists
+the ones that do not conform, with the reason. It only reports: nothing is removed. If you
+want a run gone, delete it from its pipeline's page.
+
+| Request | What it does |
+|---|---|
+| `GET /api/datasets/{dataset}/contract/history` | Every saved version: when, its `version`, and whether it is the one in force |
+| `GET /api/datasets/{dataset}/contract/history/{id}` | One saved version, as YAML |
+| `POST /api/datasets/{dataset}/contract/history/{id}/restore` | Put it back in force |
+| `POST /api/datasets/{dataset}/contract/recheck` | Check existing runs against the current contract and report |
 
 ## What is not enforced yet
 
