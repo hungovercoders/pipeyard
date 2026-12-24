@@ -17,7 +17,7 @@ from typing import Annotated
 from urllib.parse import parse_qs, quote
 
 import httpx
-from fastapi import Body, Depends, FastAPI, HTTPException, Path, Request, WebSocket
+from fastapi import Body, Depends, FastAPI, HTTPException, Path, Query, Request, WebSocket
 from fastapi.concurrency import run_in_threadpool
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import (
@@ -48,6 +48,7 @@ from .storage import Storage, org_credentials
 PipelineName = Annotated[str, Path(pattern=contract.PIPELINE_NAME)]
 DatasetName = Annotated[str, Path(pattern=contract.DATASET_NAME)]
 RunId = Annotated[str, Path(pattern=contract.RUN_ID_RE.pattern)]
+SaveId = Annotated[str, Path(pattern=contract.CONTRACT_SAVE_ID)]
 SLUG = r"^[a-z0-9-]{1,80}$"
 Slug = Annotated[str, Path(pattern=SLUG)]
 
@@ -67,6 +68,8 @@ reports:
 
 FARGATE_REPORT_PORT = 8080
 API_VERSION = "0.1.0"
+HISTORY_SHOWN = 20  # saved copies of a contract listed
+RECHECK_RUNS = 50  # runs checked by one recheck, newest first
 LOG_LINES = 500  # of a run's output, kept with it
 USAGE_SAVE_SECONDS = 60  # how often a report's last use is written to S3, at most
 SWEEP_SECONDS = 15  # how often finished runs and idle report apps are looked for
@@ -343,6 +346,72 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         text = storage.get_data_contract(org_id, dataset)
         return datacontract.parse(text, dataset) if text is not None else None
 
+    def contract_history(org_id: str, dataset: str) -> list[dict]:
+        """Every saved copy of the dataset's contract, newest first."""
+        current = storage.get_data_contract(org_id, dataset)
+        history = []
+        for save_id in storage.list_contract_history(org_id, dataset)[:HISTORY_SHOWN]:
+            text = storage.get_contract_history(org_id, dataset, save_id) or ""
+            try:
+                version = datacontract.parse(text, dataset).version
+            except ContractError:  # saved under rules that have since been tightened
+                version = None
+            saved_at = datetime.strptime(save_id, "%Y%m%dt%H%M%S%fz").replace(tzinfo=UTC)
+            history.append(
+                {
+                    "id": save_id,
+                    "saved_at": saved_at,
+                    "version": version,
+                    "current": text == current,
+                }
+            )
+        return history
+
+    def contract_copy(org_id: str, dataset: str, save_id: str) -> str:
+        text = storage.get_contract_history(org_id, dataset, save_id)
+        if text is None:
+            raise HTTPException(404, f"dataset '{dataset}' has no contract saved as '{save_id}'")
+        return text
+
+    def recheck(org_id: str, dataset: str) -> dict:
+        """Check the runs already in a dataset against its contract as it is now.
+
+        Nothing is changed or removed: this only reports. A contract is otherwise enforced
+        on runs as they finish, so adding or tightening one says nothing about older runs.
+        """
+        dc = load_data_contract(org_id, dataset)
+        if dc is None:
+            raise HTTPException(404, f"dataset '{dataset}' has no data contract")
+        committed = [
+            r for r in list_runs(org_id) if r["dataset"] == dataset and r["status"] == "succeeded"
+        ]
+        results = []
+        for r in committed[:RECHECK_RUNS]:
+            try:
+                with query.RunOutput(settings, org_id, dataset, r["run_id"]) as out:
+                    problems, warnings, _ = datacontract.check_all(dc, dataset, out)
+            except query.duckdb.Error as e:
+                problems, warnings = [f"could not be checked: {str(e).splitlines()[0]}"], []
+            results.append(
+                {
+                    "run_id": r["run_id"],
+                    "pipeline": r["pipeline"],
+                    "started_at": r["started_at"],
+                    "checked_against": r.get("contract_version"),
+                    "conforms": not problems,
+                    "problems": problems,
+                    "warnings": warnings,
+                }
+            )
+        return {
+            "dataset": dataset,
+            "contract_version": dc.version,
+            "checked": len(results),
+            "not_checked": len(committed) - len(results),  # older than the newest RECHECK_RUNS
+            "conforming": sum(r["conforms"] for r in results),
+            "runs": results,
+        }
+
     def contract_problem(run: RunRecord) -> tuple[str | None, list[dict]]:
         """If the run's dataset has a data contract, check what the run wrote against it.
 
@@ -569,7 +638,8 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         """Remove a dataset: every run that wrote it, its files and its data contract."""
         runs = [r for r in list_runs(org_id) if r["dataset"] == dataset]
         has_contract = storage.get_data_contract(org_id, dataset) is not None
-        if not runs and not has_contract:
+        history = storage.list_contract_history(org_id, dataset)
+        if not runs and not has_contract and not history:
             raise HTTPException(404, f"dataset '{dataset}' not found")
         if any(r["status"] == "running" for r in runs):
             raise HTTPException(409, f"a run is still writing to '{dataset}'")
@@ -578,6 +648,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         storage.delete_dataset_files(org_id, dataset)
         if has_contract:
             storage.delete_data_contract(org_id, dataset)
+        storage.delete_contract_history(org_id, dataset)
         return len(runs)
 
     def delete_pipeline(org_id: str, name: str) -> None:
@@ -1095,7 +1166,28 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 
     @app.delete("/api/datasets/{dataset}/contract", status_code=204)
     def api_delete_contract(org_id: Org, dataset: DatasetName):
+        """Stop enforcing the contract. Its saved copies are kept and can be restored."""
         storage.delete_data_contract(org_id, dataset)
+
+    @app.get("/api/datasets/{dataset}/contract/history")
+    def api_contract_history(org_id: Org, dataset: DatasetName):
+        return contract_history(org_id, dataset)
+
+    @app.get("/api/datasets/{dataset}/contract/history/{save_id}")
+    def api_contract_copy(org_id: Org, dataset: DatasetName, save_id: SaveId):
+        text = contract_copy(org_id, dataset, save_id)
+        return PlainTextResponse(text, media_type="application/yaml")
+
+    @app.post("/api/datasets/{dataset}/contract/history/{save_id}/restore")
+    def api_contract_restore(org_id: Org, dataset: DatasetName, save_id: SaveId):
+        """Make a saved copy the contract in force again. It applies to runs from now on."""
+        text = contract_copy(org_id, dataset, save_id)
+        return contract_view(dataset, save_contract(org_id, dataset, text))
+
+    @app.post("/api/datasets/{dataset}/contract/recheck")
+    def api_contract_recheck(org_id: Org, dataset: DatasetName):
+        """Report which runs already in the dataset meet the contract. Changes nothing."""
+        return recheck(org_id, dataset)
 
     @app.get("/api/pipelines/{name}/reports/{slug}")
     def api_report(org_id: Org, name: PipelineName, slug: Slug):
@@ -1250,16 +1342,27 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         )  # fmt: skip
 
     @app.get("/datasets/{dataset}/contract", response_class=HTMLResponse)
-    def ui_contract_form(request: Request, org_id: Org, dataset: DatasetName):
-        text = storage.get_data_contract(org_id, dataset)
+    def ui_contract_form(
+        request: Request,
+        org_id: Org,
+        dataset: DatasetName,
+        saved: Annotated[str | None, Query(pattern=contract.CONTRACT_SAVE_ID)] = None,
+    ):
+        current = storage.get_data_contract(org_id, dataset)
+        text = contract_copy(org_id, dataset, saved) if saved else current
         if text is None:  # offer a first draft written from what the dataset contains
             listed = query.list_datasets(settings, org_id, list_runs(org_id))
             observed = next((d["schema"] for d in listed if d["dataset"] == dataset), [])
             text = datacontract.starter(dataset, observed)
         return page(
             request, "contract.html", org_id, nav="datasets", dataset=dataset, yaml_text=text,
-            errors=[],
+            errors=[], history=contract_history(org_id, dataset), saved=saved,
+            has_contract=current is not None,
         )  # fmt: skip
+
+    @app.post("/datasets/{dataset}/contract/recheck", response_class=HTMLResponse)
+    def ui_contract_recheck(request: Request, org_id: Org, dataset: DatasetName):
+        return page(request, "_recheck.html", org_id, result=recheck(org_id, dataset))
 
     @app.post("/datasets/{dataset}/contract", response_class=HTMLResponse)
     def ui_contract_save(

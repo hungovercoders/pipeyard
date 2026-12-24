@@ -3,6 +3,7 @@
 import json
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import boto3
 from botocore.exceptions import ClientError
@@ -270,7 +271,29 @@ class Storage:
     # data contracts (ODCS documents, stored exactly as registered)
 
     def put_data_contract(self, org_id: str, dataset: str, text: str) -> None:
+        """Save the contract, and keep a copy: every document that was ever in force."""
+        if text != self.get_data_contract(org_id, dataset):  # saving it unchanged adds nothing
+            save_id = datetime.now(UTC).strftime("%Y%m%dt%H%M%S%fz")
+            key = contract.contract_history_key(org_id, dataset, save_id)
+            self._put(org_id, key, text, "application/yaml")
         self._put(org_id, contract.data_contract_key(org_id, dataset), text, "application/yaml")
+
+    def list_contract_history(self, org_id: str, dataset: str) -> list[str]:
+        """The id of every saved copy of the dataset's contract, newest first."""
+        prefix, suffix = contract.contract_history_prefix(org_id, dataset), ".odcs.yaml"
+        pages = (
+            self._s3(org_id)
+            .get_paginator("list_objects_v2")
+            .paginate(Bucket=self.bucket, Prefix=prefix)
+        )
+        ids = [o["Key"][len(prefix) : -len(suffix)] for p in pages for o in p.get("Contents", [])]
+        return sorted(ids, reverse=True)
+
+    def get_contract_history(self, org_id: str, dataset: str, save_id: str) -> str | None:
+        return self._get(org_id, contract.contract_history_key(org_id, dataset, save_id))
+
+    def delete_contract_history(self, org_id: str, dataset: str) -> None:
+        self._delete_prefix(org_id, contract.contract_history_prefix(org_id, dataset))
 
     def get_data_contract(self, org_id: str, dataset: str) -> str | None:
         return self._get(org_id, contract.data_contract_key(org_id, dataset))
@@ -289,7 +312,7 @@ class Storage:
                 Bucket=self.bucket, Prefix=prefix
             )
             for obj in page.get("Contents", [])
-            if obj["Key"].endswith(suffix)
+            if obj["Key"].endswith(suffix) and "/" not in obj["Key"][len(prefix) :]  # not history
         )
 
     # lineage (OpenLineage events, one object per event)

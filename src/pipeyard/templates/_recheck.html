@@ -1,0 +1,25 @@
+{% set r = result %}
+<div class="card scroll" style="margin-top: 12px">
+  <p style="padding: 12px 14px 0"><strong>Runs that meet version <span class="mono">{{ r.contract_version }}</span>:
+    {{ r.conforming }} of {{ r.checked }}.</strong>
+    {% if r.not_checked %}<span class="sub">The {{ r.not_checked }} oldest were not checked.</span>{% endif %}
+    {% if not r.checked %}<span class="sub">There are no successful runs to check.</span>{% endif %}</p>
+  {% if r.runs %}
+  <table>
+    <tr><th>Run</th><th>Pipeline</th><th>Started (UTC)</th><th>Result</th></tr>
+    {% for run in r.runs %}
+    <tr>
+      <td class="mono">{{ run.run_id }}</td>
+      <td><a href="/pipelines/{{ run.pipeline }}">{{ run.pipeline }}</a></td>
+      <td>{{ run.started_at.strftime("%Y-%m-%d %H:%M:%S") }}</td>
+      <td class="wrap"><span class="status {{ "succeeded" if run.conforms else "failed" }}">{{ "meets it" if run.conforms else "does not meet it" }}</span>
+        {% if run.problems %}<div class="err mono">{% for p in run.problems %}- {{ p }}
+{% endfor %}</div>{% endif %}
+        {% if run.warnings %}<div class="err warn mono">warnings:
+{% for w in run.warnings %}- {{ w }}
+{% endfor %}</div>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</div>

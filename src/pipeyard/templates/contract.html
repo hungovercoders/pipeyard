@@ -4,7 +4,11 @@
 <div class="crumb"><a href="/datasets">Datasets</a> / <a href="/datasets/{{ dataset }}">{{ dataset }}</a> /</div>
 <h1>Data contract for {{ dataset }}</h1>
 <p class="sub">An <a href="https://bitol-io.github.io/open-data-contract-standard/latest/" target="_blank" rel="noopener">Open Data Contract Standard</a>
-  (ODCS v3) document. pipeyard enforces its schema on every run from now on; runs already in the dataset are not rechecked.</p>
+  (ODCS v3) document. pipeyard enforces it on every run from now on. Runs already in the dataset are not affected; use <strong>Recheck existing runs</strong> below to see which of them meet it.</p>
+{% if saved %}
+<div class="card" role="status" style="margin-bottom: 14px">This is the copy saved at {{ (history | selectattr("id", "equalto", saved) | first).saved_at.strftime("%Y-%m-%d %H:%M:%S") }} UTC,
+  not the contract in force. <strong>Save contract</strong> to restore it.</div>
+{% endif %}
 {% if errors %}
 <div class="card errors" role="alert">
   <strong>Not saved. Fix {{ "this" if errors | length == 1 else "these" }} and try again:</strong>
@@ -18,7 +22,30 @@
     <a class="button quiet" href="/datasets/{{ dataset }}">Cancel</a>
   </p>
 </form>
-<p class="sub">The contract must contain a <code>schema</code> object named <code>{{ dataset }}</code>. Checked per column:
+{% if has_contract %}
+<h2>Existing runs</h2>
+<p class="sub">Check the successful runs already in this dataset against the contract as it is saved now. This only reports: nothing is changed or removed.</p>
+<p class="actions"><button class="quiet" hx-post="/datasets/{{ dataset }}/contract/recheck" hx-target="#recheck" hx-disabled-elt="this">Recheck existing runs</button></p>
+<div id="recheck"></div>
+{% endif %}
+
+{% if history %}
+<h2>Saved versions</h2>
+<div class="card scroll">
+  <table>
+    <tr><th>Saved (UTC)</th><th>Version</th><th></th></tr>
+    {% for h in history %}
+    <tr>
+      <td>{{ h.saved_at.strftime("%Y-%m-%d %H:%M:%S") }}</td>
+      <td class="mono">{{ h.version or "–" }}</td>
+      <td class="num">{% if h.current %}<span class="sub">in force</span>{% else %}<a href="/datasets/{{ dataset }}/contract?saved={{ h.id }}">View or restore</a>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+<p class="sub" style="margin-top: 14px">The contract must contain a <code>schema</code> object named <code>{{ dataset }}</code>. Checked per column:
   it exists, its type matches <code>physicalType</code> (or else <code>logicalType</code>), and it has no nulls if <code>required: true</code>.
   <code>quality</code> rules of type <code>library</code> and <code>sql</code>, <code>unique</code> and <code>primaryKey</code> are checked too.
   Everything else in the document is stored and kept, but not enforced.</p>
