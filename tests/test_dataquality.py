@@ -314,3 +314,79 @@ def test_the_starter_draft_includes_a_rule_and_is_valid():
     dc = datacontract.parse(text, "orders")
     (rule,) = datacontract.rules(dc, "orders")
     assert (rule.label, rule.summary) == ("'not empty'", "rowCount must be greater than 0")
+
+
+# --- contract results in lineage (OpenLineage data quality assertions)
+
+
+def assertions_of(client, run) -> tuple[str, list[dict]]:
+    event = client.get(f"/api/runs/{run['run_id']}/lineage").json()[-1]
+    facet = event["outputs"][0]["outputFacets"]["dataQualityAssertions"]
+    assert facet["_schemaURL"].endswith(
+        "/1-1-0/DataQualityAssertionsDatasetFacet.json#/$defs/DataQualityAssertionsDatasetFacet"
+    )
+    for a in facet["assertions"]:  # the standard's shape: two required keys, the rest strings
+        assert isinstance(a["assertion"], str) and isinstance(a["success"], bool)
+        assert set(a) <= {
+            "assertion", "success", "column", "severity", "name", "description", "expected",
+            "actual", "content", "contentType", "params",
+        }  # fmt: skip
+        assert all(isinstance(v, str) for k, v in a.items() if k != "success")
+    return event["eventType"], facet["assertions"]
+
+
+def test_a_passing_run_lists_every_test_it_passed(client, example_yaml):
+    rules = [{"name": "has rows", "metric": "rowCount", "mustBeGreaterThan": 0}]
+    amount = [{"metric": "nullValues", "mustBe": 0}]
+    text = contract_yaml(table=rules, amount=amount, flags={"ts": {"required": True}})
+    kind, found = assertions_of(client, run_with(client, example_yaml, text))
+    assert kind == "COMPLETE" and all(a["success"] for a in found)
+    summary = [(a["assertion"], a.get("column")) for a in found]
+    assert summary == [
+        ("column_exists", "ts"), ("type", "ts"), ("not_null", "ts"),
+        ("column_exists", "amount"), ("type", "amount"),
+        ("column_exists", "owner"), ("type", "owner"),
+        ("rowCount", None), ("nullValues", "amount"),
+    ]  # fmt: skip
+    rows = next(a for a in found if a["assertion"] == "rowCount")
+    assert rows == {
+        "assertion": "rowCount", "success": True, "severity": "error", "name": "'has rows'",
+        "expected": "rowCount must be greater than 0", "actual": "30",
+    }  # fmt: skip
+
+
+def test_a_failing_run_says_which_tests_failed(client, runner, example_yaml):
+    rules = [
+        {"name": "big", "metric": "rowCount", "mustBeGreaterThan": 1000, "severity": "warning"},
+        {"name": "sum", "type": "sql", "query": "SELECT count(*) FROM {object}", "mustBe": 30},
+    ]
+    text = contract_yaml(table=rules, flags={"amount": {"required": True}})
+    run = run_with(client, example_yaml, text, runner, "nulls")
+    assert run["status"] == "failed"
+    kind, found = assertions_of(client, run)
+    assert kind == "FAIL"
+    failed = {(a["assertion"], a.get("column"), a["severity"]) for a in found if not a["success"]}
+    assert failed == {("not_null", "amount", "error"), ("rowCount", None, "warn")}
+    nulls = next(a for a in found if a["assertion"] == "not_null")
+    assert (nulls["expected"], nulls["actual"]) == ("0", "1")
+    sql = next(a for a in found if a["assertion"] == "custom_sql")
+    assert sql["success"] and sql["contentType"] == "sql" and "count(*)" in sql["content"]
+
+
+def test_a_missing_column_is_one_failed_test_not_three(client, example_yaml):
+    extra = [{"name": "nope", "logicalType": "string", "required": True}]
+    kind, found = assertions_of(
+        client, run_with(client, example_yaml, contract_yaml(extra_props=extra))
+    )
+    assert kind == "FAIL"
+    assert [a for a in found if a.get("column") == "nope"] == [
+        {"assertion": "column_exists", "success": False, "severity": "error", "column": "nope"}
+    ]
+
+
+def test_without_a_contract_there_is_no_assertions_facet(client, example_yaml):
+    register(client, example_yaml)
+    run = client.post(f"{P}/runs").json()
+    client.get(f"/api/runs/{run['run_id']}")
+    event = client.get(f"/api/runs/{run['run_id']}/lineage").json()[-1]
+    assert "dataQualityAssertions" not in event["outputs"][0]["outputFacets"]

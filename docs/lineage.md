@@ -47,6 +47,21 @@ them somewhere is one setting.
 
 Every run gets exactly one `START` and one ending, as the standard requires.
 
+**Data contract results.** If the dataset has a [data contract](data-contracts.md), the
+run's ending also lists every test made on what it wrote, passed or failed, as
+OpenLineage's data quality assertions: one for each column's presence and type, one for
+each required column having no nulls, and one for each quality rule.
+
+```json
+{ "assertion": "nullValues", "success": false, "severity": "error", "column": "amount",
+  "name": "'no missing amounts' on column 'amount'",
+  "expected": "nullValues must be 0", "actual": "12" }
+```
+
+A rule of severity `warning` or `info` appears with `"severity": "warn"`, and does not
+fail the run even when `success` is false. The list is on the output dataset, under
+`outputFacets.dataQualityAssertions`.
+
 How pipeyard's things are named in the events:
 
 | | Namespace | Name |
@@ -131,5 +146,8 @@ that is unavailable never fails or delays a run, and the events are still in S3.
   an API key would need to be stored as a secret, which the stack does not do yet.
 - **Reports read what was there when they loaded.** A report's event names its dataset,
   not the specific runs it read.
-- **Data-contract results are not attached** to the events as OpenLineage quality
-  assertions. A broken contract shows up as a `FAIL` with the reasons in its message.
+- **Data contract results sit on the output dataset.** The standard defines quality
+  assertions as a facet of a dataset a job *reads*. A pipeline run's contract is checked
+  on the dataset it *wrote*, so pipeyard puts them under the output's `outputFacets`.
+  The events validate, but a tool may look for assertions only on inputs and not show
+  them.
