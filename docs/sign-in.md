@@ -52,7 +52,8 @@ pipeyard with a message saying what is missing.
 | `PIPEYARD_OIDC_ORG_CLAIM` | `org_id` | The claim that names the org. Default `org_id`. |
 | `PIPEYARD_OIDC_SCOPES` | `openid email profile` | What to ask the provider for. This is the default. |
 | `PIPEYARD_PUBLIC_URL` | `https://pipeyard.example.com` | Where browsers reach pipeyard. Needed behind a load balancer, so the redirect address is right. |
-| `PIPEYARD_SESSION_HOURS` | `8` | How long a browser stays signed in |
+| `PIPEYARD_SESSION_HOURS` | `8` | How long a browser stays signed in without doing anything |
+| `PIPEYARD_SESSION_MAX_HOURS` | `24` | The longest someone who stays active is signed in before going through the provider again |
 | `PIPEYARD_SESSION_SECRET` | | Optional. A long random string. Without it, restarting pipeyard signs everyone out. |
 
 ### Trying it locally with Keycloak
@@ -99,9 +100,10 @@ sequenceDiagram
 ```
 
 After that, the browser holds a session cookie that pipeyard signed itself. It names the
-person and their org, cannot be read by scripts, and lasts `PIPEYARD_SESSION_HOURS`. When
-it expires, the next page load goes back through the provider, which is usually invisible
-if you are still signed in there.
+person and their org, cannot be read by scripts, and lasts `PIPEYARD_SESSION_HOURS`,
+renewed while they are active (see [Staying signed in](#staying-signed-in)). When it ends,
+the next page load goes back through the provider, which is usually invisible if you are
+still signed in there.
 
 ## Calling the API
 
@@ -147,11 +149,33 @@ A few things worth knowing:
   `POST /dev/token?role=viewer` to see what a viewer sees.
 - **Per-report access is not there yet.** A viewer can open every report in the org.
 
+## Staying signed in
+
+A session lasts `PIPEYARD_SESSION_HOURS`, and is renewed while its owner is still there.
+Once a session is past half its life, the next request made with it is answered with a
+fresh one. That includes the requests a report makes through pipeyard, so **a report left
+open keeps working** instead of breaking when the time is up.
+
+Renewal has a limit. `PIPEYARD_SESSION_MAX_HOURS` after someone signed in at the provider,
+their session is not renewed again, and the next page takes them through the provider.
+That is when a change to their org or role is picked up, so keep it short if those change
+often. Set it equal to `PIPEYARD_SESSION_HOURS` to turn renewal off. A session nobody uses
+ends on time as before.
+
+Renewal applies to browser sessions with a sign-in provider. Scripts send the provider's
+own token, which pipeyard cannot extend.
+
 ## Signing out
 
-**sign out** ends pipeyard's session and shows a signed-out page. It does not sign you out
-of your provider, so pressing **Sign in** again may bring you straight back without asking
-for a password. Sign out at the provider as well if you are on a shared machine.
+**sign out** ends pipeyard's session. If your provider offers a sign-out address (an
+`end_session_endpoint` in its published configuration, as Keycloak, Okta, Entra ID and
+Auth0 do), the browser is sent there as well, so the provider's session ends too, and
+then back to pipeyard's signed-out page. Register that page with the provider as an
+allowed post-logout address: `https://<your address>/login?signed_out=true`.
+
+If the provider offers no such address (Cognito's hosted page and Google do not), only
+pipeyard's session ends, and pressing **Sign in** again may bring you straight back
+without asking for a password. Sign out at the provider yourself on a shared machine.
 
 ## What is checked, and what is not
 
@@ -166,9 +190,10 @@ Checked on every sign-in and every API call:
 
 Not done yet:
 
-- **Signing out at the provider** (single logout).
-- **Refreshing sessions silently.** When the session ends, the browser is redirected
-  through the provider. A report that is open at that moment needs a page reload.
+- **Being signed out by the provider.** Signing out of pipeyard reaches the provider;
+  signing out at the provider does not reach pipeyard until the session ends.
+- **A report open past the session limit.** After `PIPEYARD_SESSION_MAX_HOURS` an open
+  report needs a page reload, which goes through the provider.
 - **Finer roles.** There are two levels, editor and viewer, for a whole org. A report
   cannot be limited to some groups.
 - **Access tokens.** The API accepts ID tokens only.

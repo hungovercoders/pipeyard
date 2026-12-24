@@ -83,6 +83,11 @@ class Settings:
     public_url: str = field(default_factory=lambda: _env("PIPEYARD_PUBLIC_URL"))
     session_secret: str = field(default_factory=lambda: _env("PIPEYARD_SESSION_SECRET"))
     session_hours: float = field(default_factory=lambda: float(_env("PIPEYARD_SESSION_HOURS", "8")))
+    # A session is renewed while its owner is active, up to this long after they signed in
+    # at the provider. Then they are sent through the provider again.
+    session_max_hours: float = field(
+        default_factory=lambda: float(_env("PIPEYARD_SESSION_MAX_HOURS", "24"))
+    )
 
     # OpenLineage, using the standard client's variable names. Unset = events are only stored.
     openlineage_url: str = field(default_factory=lambda: _env("OPENLINEAGE_URL"))
