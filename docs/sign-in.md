@@ -110,6 +110,43 @@ verifies it the same way: signature against the provider's published keys, issue
 audience (your client id), expiry, and the org claim. How a script obtains an ID token is
 between it and your provider.
 
+## Roles: who may change things
+
+By default everyone in an org can do everything in it. To separate people who look from
+people who change, name the claim in the sign-in token that lists a person's roles or
+groups:
+
+| Setting | Default | What it is |
+|---|---|---|
+| `PIPEYARD_ROLE_CLAIM` | not set (roles off) | The claim to read, for example `groups`, `roles` or `cognito:groups`. |
+| `PIPEYARD_EDITOR_ROLE` | `editor` | The value in that claim that makes someone an editor. |
+
+In AWS pass them at deploy time: `-c role_claim=groups -c editor_role=data-engineers`.
+
+With a role claim set there are two levels:
+
+- **Editors**, whose claim contains the editor role, can do everything.
+- **Viewers**, everyone else in the org, can look at everything and open reports. They
+  cannot register or edit a pipeline, trigger a run, delete anything, or change a data
+  contract. The buttons are not shown to them, the header says *view only*, and the API
+  answers `403` with the reason.
+
+The claim may be a list (`["staff", "editor"]`) or one string (`"staff editor"`). The
+match is exact. A token with no such claim is a viewer's.
+
+A few things worth knowing:
+
+- **Opening a report starts its container**, and viewers may do that, and stop it. That
+  is what looking at a report means here.
+- **A role change takes effect at the next sign-in.** The role is read when someone signs
+  in and kept with their session. Someone whose session began before roles were turned
+  on is a viewer until they sign in again.
+- **With Cognito**, set `-c role_claim=cognito:groups`, create a group called `editor` in
+  the user pool, and add people to it. The stack does not create the group for you.
+- **Locally**, set `PIPEYARD_ROLE_CLAIM=groups` and ask for a viewer's token with
+  `POST /dev/token?role=viewer` to see what a viewer sees.
+- **Per-report access is not there yet.** A viewer can open every report in the org.
+
 ## Signing out
 
 **sign out** ends pipeyard's session and shows a signed-out page. It does not sign you out
@@ -132,7 +169,8 @@ Not done yet:
 - **Signing out at the provider** (single logout).
 - **Refreshing sessions silently.** When the session ends, the browser is redirected
   through the provider. A report that is open at that moment needs a page reload.
-- **Roles.** Everyone in an org can do everything in it.
+- **Finer roles.** There are two levels, editor and viewer, for a whole org. A report
+  cannot be limited to some groups.
 - **Access tokens.** The API accepts ID tokens only.
 
 Tested against Keycloak 26 with a real browser, and against a stand-in provider in the

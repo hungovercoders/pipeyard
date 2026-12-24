@@ -2,7 +2,8 @@
 
 Context (all optional), passed as -c name=value:
   org_id, certificate_arn, domain_name, allow_insecure_http, oidc_issuer, oidc_client_id,
-  oidc_org_claim, openlineage_url. See docs/deploy-aws.md and docs/sign-in.md.
+  oidc_org_claim, role_claim, editor_role, openlineage_url.
+See docs/deploy-aws.md and docs/sign-in.md.
 """
 
 import aws_cdk as cdk
@@ -20,5 +21,7 @@ PipeyardStack(
     oidc_issuer=app.node.try_get_context("oidc_issuer"),
     oidc_client_id=app.node.try_get_context("oidc_client_id"),
     oidc_org_claim=app.node.try_get_context("oidc_org_claim"),
+    role_claim=app.node.try_get_context("role_claim"),
+    editor_role=app.node.try_get_context("editor_role"),
 )
 app.synth()

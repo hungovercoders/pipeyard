@@ -41,6 +41,8 @@ class PipeyardStack(Stack):
         oidc_issuer: str | None = None,
         oidc_client_id: str | None = None,
         oidc_org_claim: str | None = None,
+        role_claim: str | None = None,
+        editor_role: str | None = None,
         openlineage_url: str | None = None,
         **kwargs,
     ) -> None:
@@ -260,6 +262,9 @@ class PipeyardStack(Stack):
                     "PIPEYARD_REPORT_SECURITY_GROUP": report_security_group.security_group_id,
                     "PIPEYARD_SECURE_COOKIES": "true" if certificate else "false",
                     "PIPEYARD_INSECURE_HTTP": "false" if certificate else "true",
+                    # Roles are off unless a claim is named; then only editors change things.
+                    "PIPEYARD_ROLE_CLAIM": role_claim or "",
+                    "PIPEYARD_EDITOR_ROLE": editor_role or "editor",
                 },
             ),
         )

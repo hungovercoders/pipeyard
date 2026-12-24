@@ -71,6 +71,10 @@ class Settings:
     oidc_client_secret: str = field(default_factory=lambda: _env("PIPEYARD_OIDC_CLIENT_SECRET"))
     # The ID token claim that says which org the person belongs to.
     oidc_org_claim: str = field(default_factory=lambda: _env("PIPEYARD_OIDC_ORG_CLAIM", "org_id"))
+    # Roles within an org. Off unless a claim is named: then people whose claim holds
+    # editor_role may change things, and everyone else in the org may only look.
+    role_claim: str = field(default_factory=lambda: _env("PIPEYARD_ROLE_CLAIM"))
+    editor_role: str = field(default_factory=lambda: _env("PIPEYARD_EDITOR_ROLE", "editor"))
     oidc_scopes: str = field(
         default_factory=lambda: _env("PIPEYARD_OIDC_SCOPES", "openid email profile")
     )

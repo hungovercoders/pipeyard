@@ -177,20 +177,36 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         app.add_middleware(LocalOnly)
 
     def current_org(request: Request) -> str:
-        return org_from(request)
+        org_id, request.state.role = identity_from(request)
+        return org_id
+
+    def current_editor(request: Request) -> str:
+        """The org of someone who may change things. Viewers are refused."""
+        org_id = current_org(request)
+        if request.state.role != "editor":
+            raise HTTPException(
+                403,
+                f"your account can look at org '{org_id}' but not change it: that needs the "
+                f"'{settings.editor_role}' role",
+            )
+        return org_id
 
     def org_from(connection: Request | WebSocket) -> str:
+        return identity_from(connection)[0]
+
+    def identity_from(connection: Request | WebSocket) -> tuple[str, str]:
         header = connection.headers.get("authorization", "")
         bearer = header.lower().startswith("bearer ")
         token = header[7:] if bearer else connection.cookies.get(COOKIE)
         if not token:
             raise HTTPException(401, "missing token")
         try:
-            return auth.org_id(token)
+            return auth.identity(token)
         except AuthError as e:
             raise HTTPException(401, str(e)) from e
 
     Org = Annotated[str, Depends(current_org)]
+    Editor = Annotated[str, Depends(current_editor)]  # for every route that changes something
 
     @app.exception_handler(HTTPException)
     def on_http_error(request: Request, exc: HTTPException):
@@ -294,11 +310,15 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return response
 
     @app.post("/dev/token")
-    def dev_token():
-        """Local stub: a token for the dev org. Only exists when no provider is configured."""
+    def dev_token(role: str | None = None):
+        """Local stub: a token for the dev org. Only exists when no provider is configured.
+
+        ``?role=viewer`` gives a token without the editor role, if a role claim is set.
+        """
         if auth.kind != "dev":
             raise HTTPException(404, "not found")
-        return {"token": auth.dev_token(), "org_id": settings.dev_org_id}
+        roles = None if role is None else [role]
+        return {"token": auth.dev_token(roles=roles), "org_id": settings.dev_org_id}
 
     @app.get("/healthz")
     def healthz():
@@ -1106,7 +1126,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 
     @app.post("/api/pipelines", status_code=201)
     def api_register_pipeline(
-        org_id: Org, body: Annotated[bytes, Body(media_type="application/yaml")]
+        org_id: Editor, body: Annotated[bytes, Body(media_type="application/yaml")]
     ):
         """Body is the pipeline.yaml text. Re-posting the same name replaces it."""
         try:
@@ -1124,7 +1144,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return storage.list_pipelines(org_id)
 
     @app.delete("/api/pipelines/{name}", status_code=204)
-    def api_delete_pipeline(org_id: Org, name: PipelineName):
+    def api_delete_pipeline(org_id: Editor, name: PipelineName):
         delete_pipeline(org_id, name)
 
     def run_log(org_id: str, run_id: str) -> str:
@@ -1148,11 +1168,11 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return run_log(org_id, run_id)
 
     @app.delete("/api/runs/{run_id}", status_code=204)
-    def api_delete_run(org_id: Org, run_id: RunId):
+    def api_delete_run(org_id: Editor, run_id: RunId):
         delete_run(org_id, run_id)
 
     @app.delete("/api/datasets/{dataset}")
-    def api_delete_dataset(org_id: Org, dataset: DatasetName):
+    def api_delete_dataset(org_id: Editor, dataset: DatasetName):
         return {"dataset": dataset, "runs_deleted": delete_dataset(org_id, dataset)}
 
     @app.get("/api/pipelines/{name}")
@@ -1160,7 +1180,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return get_pipeline(org_id, name)
 
     @app.post("/api/pipelines/{name}/runs", status_code=201)
-    def api_trigger(org_id: Org, name: PipelineName):
+    def api_trigger(org_id: Editor, name: PipelineName):
         return trigger(org_id, get_pipeline(org_id, name))
 
     @app.get("/api/pipelines/{name}/runs")
@@ -1244,7 +1264,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 
     @app.put("/api/datasets/{dataset}/contract")
     def api_put_contract(
-        org_id: Org,
+        org_id: Editor,
         dataset: DatasetName,
         body: Annotated[bytes, Body(media_type="application/yaml")],
     ):
@@ -1252,7 +1272,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return contract_view(dataset, save_contract(org_id, dataset, body.decode(errors="replace")))
 
     @app.delete("/api/datasets/{dataset}/contract", status_code=204)
-    def api_delete_contract(org_id: Org, dataset: DatasetName):
+    def api_delete_contract(org_id: Editor, dataset: DatasetName):
         """Stop enforcing the contract. Its saved copies are kept and can be restored."""
         storage.delete_data_contract(org_id, dataset)
 
@@ -1266,7 +1286,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return PlainTextResponse(text, media_type="application/yaml")
 
     @app.post("/api/datasets/{dataset}/contract/history/{save_id}/restore")
-    def api_contract_restore(org_id: Org, dataset: DatasetName, save_id: SaveId):
+    def api_contract_restore(org_id: Editor, dataset: DatasetName, save_id: SaveId):
         """Make a saved copy the contract in force again. It applies to runs from now on."""
         text = contract_copy(org_id, dataset, save_id)
         return contract_view(dataset, save_contract(org_id, dataset, text))
@@ -1295,7 +1315,10 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 
     def page(request: Request, template: str, org_id: str, status_code: int = 200, **context):
         return templates.TemplateResponse(
-            request, template, {"org_id": org_id, **context}, status_code=status_code
+            request,
+            template,
+            {"org_id": org_id, "can_edit": request.state.role == "editor", **context},
+            status_code=status_code,
         )
 
     @app.get("/", response_class=HTMLResponse)
@@ -1339,7 +1362,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         )
 
     @app.post("/register", response_class=HTMLResponse)
-    def ui_register(request: Request, org_id: Org, body: Annotated[bytes, Body()]):
+    def ui_register(request: Request, org_id: Editor, body: Annotated[bytes, Body()]):
         # Browsers send textarea line breaks as CRLF.
         text = parse_qs(body.decode(errors="replace")).get("yaml", [""])[0].replace("\r\n", "\n")
         try:
@@ -1381,7 +1404,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return page(request, "_runs.html", org_id, spec=spec, runs=list_runs(org_id, name))
 
     @app.post("/pipelines/{name}/runs", response_class=HTMLResponse)
-    def ui_trigger(request: Request, org_id: Org, name: PipelineName):
+    def ui_trigger(request: Request, org_id: Editor, name: PipelineName):
         spec = get_pipeline(org_id, name)
         trigger(org_id, spec)
         return page(request, "_runs.html", org_id, spec=spec, runs=list_runs(org_id, name))
@@ -1391,18 +1414,18 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return Response(status_code=204, headers={"HX-Redirect": path})
 
     @app.post("/pipelines/{name}/delete")
-    def ui_delete_pipeline(org_id: Org, name: PipelineName):
+    def ui_delete_pipeline(org_id: Editor, name: PipelineName):
         delete_pipeline(org_id, name)
         return go("/pipelines")
 
     @app.post("/pipelines/{name}/runs/{run_id}/delete", response_class=HTMLResponse)
-    def ui_delete_run(request: Request, org_id: Org, name: PipelineName, run_id: RunId):
+    def ui_delete_run(request: Request, org_id: Editor, name: PipelineName, run_id: RunId):
         spec = get_pipeline(org_id, name)
         delete_run(org_id, run_id)
         return page(request, "_runs.html", org_id, spec=spec, runs=list_runs(org_id, name))
 
     @app.post("/datasets/{dataset}/delete")
-    def ui_delete_dataset(org_id: Org, dataset: DatasetName):
+    def ui_delete_dataset(org_id: Editor, dataset: DatasetName):
         delete_dataset(org_id, dataset)
         return go("/datasets")
 
@@ -1462,7 +1485,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 
     @app.post("/datasets/{dataset}/contract", response_class=HTMLResponse)
     def ui_contract_save(
-        request: Request, org_id: Org, dataset: DatasetName, body: Annotated[bytes, Body()]
+        request: Request, org_id: Editor, dataset: DatasetName, body: Annotated[bytes, Body()]
     ):
         text = parse_qs(body.decode(errors="replace")).get("yaml", [""])[0].replace("\r\n", "\n")
         try:

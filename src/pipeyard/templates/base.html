@@ -123,7 +123,7 @@
       <a href="/lineage" class="{{ 'on' if nav == 'lineage' }}">Lineage</a>
       {% endif %}
     </nav>
-    {% if org_id %}<span class="org">org <code>{{ org_id }}</code> · <a href="/logout">sign out</a></span>{% endif %}
+    {% if org_id %}<span class="org">org <code>{{ org_id }}</code>{% if can_edit is defined and not can_edit %} · view only{% endif %} · <a href="/logout">sign out</a></span>{% endif %}
   </div></header>
   {% if insecure_http %}<div class="insecure" role="alert"><strong>Not encrypted.</strong>
     This pipeyard is served over plain HTTP, so passwords and data can be read in transit.
