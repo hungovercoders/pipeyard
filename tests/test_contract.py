@@ -45,8 +45,8 @@ def test_defaults():
         ),
         ("name: p\nimage: i\noutputs: []", "outputs: needs at least 1, but has 0 entries"),
         (
-            "name: p\nimage: i\noutputs: [{dataset: a}, {dataset: b}]",
-            "outputs: needs at most 1, but has 2 entries",
+            "name: p\nimage: i\noutputs: [{dataset: a}, {dataset: b}, {dataset: a}]",
+            "outputs: a is listed more than once",
         ),
         (
             "name: p\nimage: i\noutputs: [{dataset: ../x}]",

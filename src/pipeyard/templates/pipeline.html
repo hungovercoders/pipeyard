@@ -8,7 +8,7 @@
     {% set busy = runs | selectattr("status", "equalto", "running") | list %}
     {% if can_edit %}
     <button class="quiet danger" hx-post="/pipelines/{{ spec.name }}/delete" hx-swap="none"
-            hx-confirm="Delete the pipeline {{ spec.name }}? Its reports are stopped. Its runs and the {{ spec.output_dataset }} dataset are kept."
+            hx-confirm="Delete the pipeline {{ spec.name }}? Its reports are stopped. Its runs and the data they wrote are kept."
             {% if busy %}disabled title="A run is in progress"{% endif %}>Delete</button>
     {% endif %}
     <a class="button quiet" href="/register?pipeline={{ spec.name }}">{{ "Edit YAML" if can_edit else "View YAML" }}</a>
@@ -19,8 +19,8 @@
   </div>
 </div>
 <dl class="card facts">
-  <div><dt>Output dataset</dt><dd class="mono">{{ spec.output_dataset }}</dd></div>
-  {% if spec.inputs %}<div><dt>Input dataset</dt><dd class="mono">{{ spec.inputs[0].dataset }}</dd></div>{% endif %}
+  <div><dt>Output dataset{{ "s" if spec.outputs | length > 1 }}</dt><dd class="mono">{{ spec.output_datasets | join(", ") }}</dd></div>
+  {% if spec.inputs %}<div><dt>Input dataset{{ "s" if spec.inputs | length > 1 }}</dt><dd class="mono">{{ spec.inputs | map(attribute="dataset") | join(", ") }}</dd></div>{% endif %}
   <div><dt>CPU</dt><dd>{{ spec.cpu }} units</dd></div>
   <div><dt>Memory</dt><dd>{{ spec.memory }} MiB</dd></div>
   <div><dt>Timeout</dt><dd>{{ spec.timeout_seconds }} s</dd></div>
@@ -30,8 +30,9 @@
 
 <h2>Lineage</h2>
 {% set inputs = [] %}{% for i in spec.inputs %}{{ inputs.append({"kind": "dataset", "label": i.dataset, "href": "/datasets/" ~ i.dataset}) or "" }}{% endfor %}
+{% set outputs = [] %}{% for o in spec.output_datasets %}{{ outputs.append({"kind": "dataset", "label": o, "href": "/datasets/" ~ o}) or "" }}{% endfor %}
 {% set readers = [] %}{% for r in flow.read_by %}{{ readers.append({"kind": r.kind, "label": r.report if r.kind == "report" else r.pipeline, "href": ("/pipelines/" ~ r.pipeline ~ "/reports/" ~ r.slug) if r.kind == "report" else ("/pipelines/" ~ r.pipeline)}) or "" }}{% endfor %}
-{% set stages = ([inputs] if inputs else []) + [[{"kind": "pipeline", "label": spec.name, "here": true}], [{"kind": "dataset", "label": spec.output_dataset, "href": "/datasets/" ~ spec.output_dataset}], readers] %}
+{% set stages = ([inputs] if inputs else []) + [[{"kind": "pipeline", "label": spec.name, "here": true}], outputs, readers] %}
 {% include "_flow.html" %}
 <p class="sub" style="margin-top: 10px"><a href="/lineage">See the whole chain</a></p>
 

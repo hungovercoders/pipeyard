@@ -35,9 +35,9 @@ image: <ecr-or-local-image>        # anything the runner can pull
 cpu: 256                           # Fargate CPU units: 256 | 512 | 1024 | 2048 | 4096
 memory: 512                        # MiB, must be a valid Fargate size for the cpu
 timeout_seconds: 600               # 1-3000; the run is killed after this
-outputs:
-  - dataset: transactions          # ^[a-z][a-z0-9_]{0,62}$ ; exactly one in v0
-inputs:                            # optional; at most one in v0
+outputs:                           # one or more: see "Several datasets"
+  - dataset: transactions          # ^[a-z][a-z0-9_]{0,62}$
+inputs:                            # optional; any number
   - dataset: raw_events
 schedule: "0 6 * * *"              # optional; cron, in UTC. Without it, runs are started by hand
 retention:                         # optional; without it every run is kept
@@ -145,8 +145,10 @@ greyed out. Deleting cannot be undone: the bucket the stack creates is not versi
 |---|---|---|
 | `ORG_ID` | `demo` | The org this run belongs to. |
 | `RUN_ID` | `20261127t180305z-3e2ee9cc` | Unique, sortable by start time. |
-| `OUTPUT_URI` | `s3://bucket/orgs/demo/datasets/transactions/run=20261127t180305z-3e2ee9cc/` | Always ends in `/`. Write here and nowhere else. |
-| `INPUT_URI` | `s3://bucket/orgs/demo/datasets/raw_events/` | Only if the pipeline declares `inputs`. Contains `run=*/` directories. |
+| `OUTPUT_URI` | `s3://bucket/orgs/demo/datasets/transactions/run=20261127t180305z-3e2ee9cc/` | Always ends in `/`. Write here and nowhere else. With several outputs, the first. |
+| `OUTPUT_URI_<DATASET>` | `OUTPUT_URI_TRANSACTIONS=s3://…/datasets/transactions/run=…/` | One for every output, named after the dataset in capitals. |
+| `INPUT_URI` | `s3://bucket/orgs/demo/datasets/raw_events/` | Only if the pipeline declares `inputs`. Contains `run=*/` directories. With several inputs, the first. |
+| `INPUT_URI_<DATASET>` | `INPUT_URI_RAW_EVENTS=s3://…/datasets/raw_events/` | One for every input. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | | Credentials for the org's prefix. No session token in local mode. |
 | `AWS_REGION`, `AWS_DEFAULT_REGION` | `eu-west-2` | |
 | `AWS_ENDPOINT_URL` | `https://127.0.0.1:9297` | Local mode only: the AWS Emulator. AWS SDKs pick it up automatically. |
@@ -193,6 +195,40 @@ The manifest is the **commit marker**: write it last. pipeyard checks it when th
 ends and records the outcome in the run record. If the run failed for any reason,
 pipeyard deletes everything it wrote. So a `run=` folder that contains a manifest is a
 finished, good run, and that is the rule report containers read by.
+
+### Several datasets
+
+A pipeline can write more than one dataset in a run, and read more than one:
+
+```yaml
+name: orders
+image: acme/orders:1
+inputs:
+  - dataset: customers
+  - dataset: products
+outputs:
+  - dataset: orders
+  - dataset: refunds
+```
+
+The container finds each one by name: `OUTPUT_URI_ORDERS`, `OUTPUT_URI_REFUNDS`,
+`INPUT_URI_CUSTOMERS`, `INPUT_URI_PRODUCTS`. For **each** output it does exactly what a
+single-output container does: Parquet files, then that dataset's own `_manifest.json`
+naming that dataset.
+
+**A run is all or nothing.** It succeeds only if every output has its manifest and
+Parquet and meets its own data contract, if it has one. If any one of them does not,
+the run fails and pipeyard removes what it wrote to all of them, so no dataset is left
+holding half of a run. The error says which dataset was the problem:
+`container exited 0 but wrote no _manifest.json for refunds`.
+
+Each dataset then stands on its own: its own row count, schema, data contract,
+freshness and page. The run's `row_count` is the total, and its `outputs` list has the
+count for each. Deleting a run removes it from every dataset it wrote. Deleting one of
+the datasets leaves the run and its other datasets in place.
+
+A pipeline with one output needs no change: `OUTPUT_URI` and `INPUT_URI` are what they
+were.
 
 ### Success and failure
 

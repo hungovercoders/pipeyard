@@ -16,7 +16,7 @@
     <tr>
       <td><a href="/pipelines/{{ p.name }}">{{ p.name }}</a></td>
       <td class="mono">{{ p.image }}</td>
-      <td class="mono">{{ p.output_dataset }}</td>
+      <td class="mono">{{ p.output_datasets | join(", ") }}</td>
       <td class="num">{{ p.reports | length }}</td>
       <td>{% set r = latest.get(p.name) %}
         {% if r %}<span class="status {{ r.status }}">{{ r.status }}</span>{% else %}<span class="sub">never run</span>{% endif %}

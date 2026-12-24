@@ -154,20 +154,20 @@
       "type": "integer"
     },
     "inputs": {
-      "description": "The dataset the run reads, if any.",
+      "description": "The datasets the run reads, if any.",
       "items": {
         "$ref": "#/$defs/DatasetRef"
       },
-      "maxItems": 1,
+      "maxItems": 20,
       "title": "Inputs",
       "type": "array"
     },
     "outputs": {
-      "description": "The dataset the run writes. Exactly one.",
+      "description": "The datasets the run writes. At least one. A run succeeds only if it writes every one of them.",
       "items": {
         "$ref": "#/$defs/DatasetRef"
       },
-      "maxItems": 1,
+      "maxItems": 20,
       "minItems": 1,
       "title": "Outputs",
       "type": "array"

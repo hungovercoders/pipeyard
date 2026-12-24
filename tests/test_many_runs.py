@@ -138,18 +138,18 @@ def test_runs_written_by_another_process_appear(client, storage, settings, org, 
 
 
 def test_changes_by_another_process_show_when_everything_is_listed_again(settings, org):
-    ours = Storage(dataclasses.replace(settings, run_relist_seconds=0.5))
+    ours = Storage(dataclasses.replace(settings, run_relist_seconds=0.8))
     other = Storage(settings)
     for i in range(3):
         other.put_run(record(org, i))
     assert len(ours.list_runs(org)) == 3
 
     other.put_run(record(org, 0, status="failed", error="changed elsewhere"))
-    other.delete_run(org, "transactions", record(org, 1).run_id)
+    other.delete_run(org, ["transactions"], record(org, 1).run_id)
     stale = ours.list_runs(org)  # only newer keys were asked for
     assert len(stale) == 3 and stale[-1]["status"] == "succeeded"
 
-    time.sleep(0.6)
+    time.sleep(0.9)
     fresh = ours.list_runs(org)
     assert [r["run_id"] for r in fresh] == [record(org, 2).run_id, record(org, 0).run_id]
     assert (fresh[-1]["status"], fresh[-1]["error"]) == ("failed", "changed elsewhere")
@@ -160,7 +160,7 @@ def test_our_own_changes_show_at_once(storage, org):
         storage.put_run(record(org, i))
     assert len(storage.list_runs(org)) == 3
     storage.put_run(record(org, 0, status="failed", error="boom"))  # an old run, changed
-    storage.delete_run(org, "transactions", record(org, 1).run_id)
+    storage.delete_run(org, ["transactions"], record(org, 1).run_id)
     now = storage.list_runs(org)
     assert [(r["run_id"], r["status"]) for r in now] == [
         (record(org, 2).run_id, "succeeded"),
@@ -229,7 +229,7 @@ class CountingS3:
 def test_a_run_list_does_not_slow_down_with_50_000_runs(settings, org):
     count = 50_000
     s3 = CountingS3(org, count)
-    storage = Storage(settings)
+    storage = Storage(dataclasses.replace(settings, run_relist_seconds=60))
     storage._s3 = lambda _org: s3
 
     assert len(storage.list_runs(org)) == count  # the first time: every record is read

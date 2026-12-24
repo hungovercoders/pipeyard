@@ -84,8 +84,28 @@ def _read_json(con: duckdb.DuckDBPyConnection, glob: str, columns: dict[str, str
     return [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
 
 
+def by_dataset(runs: list[dict]) -> list[dict]:
+    """Each run once for every dataset it writes, with that dataset's own figures.
+
+    A run that writes two datasets is listed twice, so anything that asks about one
+    dataset can go on treating a run as having one ``dataset`` and one ``row_count``.
+    """
+    return [
+        r
+        | {
+            "dataset": o["dataset"],
+            "row_count": o["row_count"],
+            "contract_version": o["contract_version"],
+        }  # fmt: skip
+        for r in runs
+        for o in r["outputs"]
+    ]
+
+
 def _committed(runs: list[dict]) -> list[dict]:
     """The runs whose output may be read: settled as succeeded, oldest first.
+
+    Takes runs as ``by_dataset`` lists them.
 
     The run record is written by the control plane, so it is the source of truth. Manifests
     and Parquet are written by tenant containers and are only trusted through it.

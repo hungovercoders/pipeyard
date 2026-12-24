@@ -202,7 +202,7 @@ def org_graph(specs: list, recorded: dict[str, dict]) -> dict:
     for spec in specs:
         pipeline = node("pipeline", spec.name, spec.name, f"/pipelines/{spec.name}")
         declared = {(dataset(i.dataset), pipeline) for i in spec.inputs}
-        declared.add((pipeline, dataset(spec.output_dataset)))
+        declared |= {(pipeline, dataset(name)) for name in spec.output_datasets}
         ran = recorded.get(spec.name)
         seen = set(declared)
         if ran is not None:
