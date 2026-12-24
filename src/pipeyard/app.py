@@ -176,6 +176,47 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 
         app.add_middleware(LocalOnly)
 
+    class RenewSession:
+        """Keep the session of someone who is still here.
+
+        Any request with a session past half its life is answered with a renewed cookie:
+        pages, the API, and a report's own requests through the proxy, so a report left
+        open keeps working. Plain ASGI, so streamed and proxied responses pass untouched.
+        """
+
+        def __init__(self, inner):
+            self.inner = inner
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] != "http":
+                return await self.inner(scope, receive, send)
+            request = Request(scope)
+            current = request.cookies.get(COOKIE)
+            fresh = auth.renew(current) if current else None
+            if fresh is None:
+                return await self.inner(scope, receive, send)
+            cookie = (
+                f"{COOKIE}={fresh}; HttpOnly; Max-Age={auth.session_seconds}; Path=/; "
+                f"SameSite=lax{'; Secure' if _secure(request) else ''}"
+            )
+
+            async def renewing(message):
+                if message["type"] == "http.response.start":
+                    headers = list(message.get("headers", []))
+                    ours = f"{COOKIE}=".encode()
+                    # Not when the response sets the cookie itself: signing in, or out.
+                    if not any(k == b"set-cookie" and v.startswith(ours) for k, v in headers):
+                        message = {
+                            **message,
+                            "headers": [*headers, (b"set-cookie", cookie.encode())],
+                        }
+                await send(message)
+
+            await self.inner(scope, receive, renewing)
+
+    if auth.kind == "oidc":
+        app.add_middleware(RenewSession)
+
     def current_org(request: Request) -> str:
         org_id, request.state.role = identity_from(request)
         return org_id
@@ -301,10 +342,15 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return _signed_in(request, token, next)
 
     @app.get("/logout")
-    def logout():
+    def logout(request: Request):
         # With a provider, going straight back to /login would sign the person in again
         # at once, so show a signed-out page instead.
         target = {"dev": "/", "cognito": "/login", "oidc": "/login?signed_out=true"}[auth.kind]
+        if auth.kind == "oidc":
+            # End the provider's session as well, if it has a way: otherwise "Sign in"
+            # brings the same person straight back without asking who they are.
+            base = (settings.public_url or str(request.base_url)).rstrip("/")
+            target = auth.end_session_url(base + target) or target
         response = RedirectResponse(target, status_code=303)
         response.delete_cookie(COOKIE)
         return response

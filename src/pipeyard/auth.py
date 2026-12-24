@@ -249,6 +249,7 @@ class Auth:
                 # Only when roles are on: a session from before they were is then a viewer's,
                 # until its owner signs in again and the provider says otherwise.
                 "role": self.role(claims) if self.settings.role_claim else None,
+                "auth_time": now,  # when the provider last vouched for this person
                 "iat": now,
                 "exp": now + self.session_seconds,
             },
@@ -256,6 +257,37 @@ class Auth:
             algorithm="HS256",
         )
         return session, saved["next"]
+
+    def renew(self, token: str) -> str | None:
+        """A fresh session for one past half its life, or None if there is nothing to do.
+
+        Someone who keeps using pipeyard, or has a report open, is not interrupted when the
+        session's time is up. The provider is still consulted again in the end: a session is
+        never extended beyond ``session_max_hours`` after the sign-in it came from.
+        """
+        if self.kind != "oidc":
+            return None
+        try:
+            claims = jwt.decode(token, self._secret, algorithms=["HS256"], audience=SESSION)
+        except jwt.PyJWTError:
+            return None  # not a session of ours, or no longer good
+        now = int(time.time())
+        last = claims.get("auth_time", claims["iat"]) + int(self.settings.session_max_hours * 3600)
+        fresh = min(now + self.session_seconds, last)
+        if claims["exp"] - now > self.session_seconds / 2 or fresh <= claims["exp"]:
+            return None
+        return jwt.encode(claims | {"iat": now, "exp": fresh}, self._secret, algorithm="HS256")
+
+    def end_session_url(self, back_to: str) -> str | None:
+        """Where to send the browser to sign out at the provider too, if it offers that."""
+        try:
+            endpoint = self.provider().get("end_session_endpoint")
+        except AuthError:
+            return None
+        if not endpoint:
+            return None
+        query = {"client_id": self.client_id, "post_logout_redirect_uri": back_to}
+        return f"{endpoint}{'&' if '?' in endpoint else '?'}{urlencode(query)}"
 
     @property
     def session_seconds(self) -> int:

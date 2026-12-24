@@ -35,6 +35,7 @@ class FakeProvider:
         self.claims: dict = {"org_id": "acme"}  # what the provider says about the person
         self.tamper: dict = {}  # overrides for the ID token, to simulate a bad provider
         self.issuer_override: str | None = None
+        self.also_offers: dict = {}  # more of the provider's configuration, e.g. sign-out
         provider = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -56,6 +57,7 @@ class FakeProvider:
                             "jwks_uri": provider.issuer + "/jwks",
                             "id_token_signing_alg_values_supported": ["RS256"],
                         }
+                        | provider.also_offers
                     )
                 elif self.path == "/jwks":
                     jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(provider.key.public_key()))
