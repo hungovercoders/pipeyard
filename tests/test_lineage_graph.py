@@ -98,6 +98,7 @@ def test_the_api_and_the_page_show_the_whole_chain(client, client_for):
         assert f">{label}</text>" in page, label
     assert page.count("<rect ") == 7 and page.count('marker-end="url(#tip)"') == 6
     assert 'href="/lineage" class="on"' in page and "Dashed lines" not in page
+    assert '<main class="wide">' in page and "<main>" in client.get("/pipelines").text
     assert client_for("someone-else").get("/api/lineage").json() == {"nodes": [], "edges": []}
 
 

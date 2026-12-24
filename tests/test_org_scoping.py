@@ -44,6 +44,8 @@ def test_org_b_sees_nothing_of_org_a(two_orgs):
     assert b.post("/pipelines/fake-transactions/runs").status_code == 404
     assert "fake-transactions" not in b.get("/pipelines").text
     assert "transactions" not in b.get("/datasets").text.split("<main>")[1]
+    assert "transactions" not in b.get("/lineage").text.split("<main")[1]
+    assert "fake-transactions" in a.get("/lineage").text
 
 
 def test_org_cannot_be_chosen_by_the_caller(two_orgs, runner, example_yaml):

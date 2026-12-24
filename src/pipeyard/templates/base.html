@@ -129,6 +129,6 @@
     This pipeyard is served over plain HTTP, so passwords and data can be read in transit.
     Use it for a first look only, and redeploy with a certificate before putting anything
     real in it.</div>{% endif %}
-  <main class="{% block main_class %}{% endblock %}">{% block main %}{% endblock %}</main>
+  <main{% if self.main_class() %} class="{{ self.main_class() }}"{% endif %}>{% block main %}{% endblock %}</main>{% if false %}{% block main_class %}{% endblock %}{% endif %}
 </body>
 </html>
