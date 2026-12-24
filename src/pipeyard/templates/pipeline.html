@@ -6,12 +6,16 @@
   <div><h1>{{ spec.name }}</h1><p class="sub mono">{{ spec.image }}</p></div>
   <div class="actions">
     {% set busy = runs | selectattr("status", "equalto", "running") | list %}
+    {% if can_edit %}
     <button class="quiet danger" hx-post="/pipelines/{{ spec.name }}/delete" hx-swap="none"
             hx-confirm="Delete the pipeline {{ spec.name }}? Its reports are stopped. Its runs and the {{ spec.output_dataset }} dataset are kept."
             {% if busy %}disabled title="A run is in progress"{% endif %}>Delete</button>
-    <a class="button quiet" href="/register?pipeline={{ spec.name }}">Edit YAML</a>
+    {% endif %}
+    <a class="button quiet" href="/register?pipeline={{ spec.name }}">{{ "Edit YAML" if can_edit else "View YAML" }}</a>
+    {% if can_edit %}
     <button hx-post="/pipelines/{{ spec.name }}/runs" hx-target="#runs" hx-swap="outerHTML"
             hx-disabled-elt="this">Trigger run</button>
+    {% endif %}
   </div>
 </div>
 <dl class="card facts">

@@ -82,6 +82,21 @@ class Auth:
 
     def org_id(self, token: str) -> str:
         """Verify the token and return its org. Raises AuthError on anything unexpected."""
+        return self.identity(token)[0]
+
+    def role(self, claims: dict) -> str:
+        """``editor`` or ``viewer``. Everyone is an editor unless a role claim is configured."""
+        if not self.settings.role_claim:
+            return "editor"
+        held = claims.get(self.settings.role_claim)
+        if isinstance(held, str):  # some providers send one string, space or comma separated
+            held = held.replace(",", " ").split()
+        elif not isinstance(held, list):
+            held = []
+        return "editor" if self.settings.editor_role in held else "viewer"
+
+    def identity(self, token: str) -> tuple[str, str]:
+        """Verify the token and return its org and role. Raises AuthError if it is not good."""
         try:
             if self.kind == "dev":
                 claims = jwt.decode(
@@ -96,12 +111,14 @@ class Auth:
                     token, self._secret, algorithms=["HS256"], audience=SESSION,
                     options={"require": ["exp", "aud"]},
                 )  # fmt: skip
-                return self._org(claims.get("org_id"), "org_id")
+                # The role was read from the provider's token at sign-in and kept with it.
+                viewer = self.settings.role_claim and claims.get("role") != "editor"
+                return self._org(claims.get("org_id"), "org_id"), "viewer" if viewer else "editor"
             else:
                 claims = self._provider_claims(token)
         except jwt.PyJWTError as e:
             raise AuthError(f"invalid token: {e}") from e
-        return self._org(claims.get(self.org_claim), self.org_claim)
+        return self._org(claims.get(self.org_claim), self.org_claim), self.role(claims)
 
     def _org(self, value, claim: str) -> str:
         if not isinstance(value, str) or not ORG_ID_RE.fullmatch(value):
@@ -229,6 +246,9 @@ class Auth:
                 "aud": SESSION,
                 "sub": str(claims.get("sub", "")),
                 "org_id": org_id,
+                # Only when roles are on: a session from before they were is then a viewer's,
+                # until its owner signs in again and the provider says otherwise.
+                "role": self.role(claims) if self.settings.role_claim else None,
                 "iat": now,
                 "exp": now + self.session_seconds,
             },
@@ -246,8 +266,11 @@ class Auth:
 
     # --- the other two ways in ----------------------------------------------------------
 
-    def dev_token(self, org_id: str | None = None) -> str:
-        """The local stub. Only exists when nothing else is configured."""
+    def dev_token(self, org_id: str | None = None, roles: list[str] | None = None) -> str:
+        """The local stub. Only exists when nothing else is configured.
+
+        ``roles`` goes in the role claim, if one is configured, to try roles out locally.
+        """
         if self.kind != "dev":
             raise AuthError("dev tokens are disabled when a sign-in provider is configured")
         now = int(time.time())
@@ -257,6 +280,10 @@ class Auth:
             "iat": now,
             "exp": now + 12 * 3600,
         }
+        if self.settings.role_claim:
+            claims[self.settings.role_claim] = (
+                [self.settings.editor_role] if roles is None else roles
+            )
         return jwt.encode(claims, self.settings.dev_secret, algorithm="HS256")
 
     def cognito_login(self, username: str, password: str) -> str:

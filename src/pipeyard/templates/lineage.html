@@ -41,6 +41,6 @@
 </div>
 {% else %}
 <div class="card empty"><p>Nothing to show yet. Lineage appears once a pipeline is registered.</p>
-  <a class="button" href="/register">Register a pipeline</a></div>
+  {% if can_edit %}<a class="button" href="/register">Register a pipeline</a>{% endif %}</div>
 {% endif %}
 {% endblock %}

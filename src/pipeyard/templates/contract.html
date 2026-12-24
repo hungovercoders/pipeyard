@@ -18,7 +18,7 @@
 <form method="post" action="/datasets/{{ dataset }}/contract">
   <div class="card"><textarea name="yaml" aria-label="ODCS data contract" spellcheck="false" required>{{ yaml_text }}</textarea></div>
   <p class="actions" style="margin-top: 14px">
-    <button>Save contract</button>
+    {% if can_edit %}<button>Save contract</button>{% else %}<span class="sub">You can look at this org but not change it.</span>{% endif %}
     <a class="button quiet" href="/datasets/{{ dataset }}">Cancel</a>
   </p>
 </form>

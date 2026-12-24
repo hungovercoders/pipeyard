@@ -6,10 +6,14 @@
   <div><h1>{{ dataset.dataset }}</h1>
   <p class="sub">{{ dataset.runs }} successful run{{ "" if dataset.runs == 1 else "s" }} · {{ "{:,}".format(dataset.row_count) }} rows</p></div>
   <div class="actions">
+    {% if can_edit %}
     <button class="quiet danger" hx-post="/datasets/{{ dataset.dataset }}/delete" hx-swap="none"
             hx-confirm="Delete the dataset {{ dataset.dataset }}? This removes all {{ "{:,}".format(dataset.row_count) }} rows, every run that wrote them, and the data contract. It cannot be undone."
             {% if busy %}disabled title="A run is in progress"{% endif %}>Delete</button>
     <a class="button{{ " quiet" if dataset.contract }}" href="/datasets/{{ dataset.dataset }}/contract">{{ "Edit contract" if dataset.contract else "Add a data contract" }}</a>
+    {% elif dataset.contract %}
+    <a class="button quiet" href="/datasets/{{ dataset.dataset }}/contract">View contract</a>
+    {% endif %}
   </div>
 </div>
 
@@ -55,7 +59,7 @@
 {% else %}
 <div class="card empty">
   <p>No data contract. Runs are accepted whatever columns they contain.</p>
-  <a class="button" href="/datasets/{{ dataset.dataset }}/contract">Add a data contract</a>
+  {% if can_edit %}<a class="button" href="/datasets/{{ dataset.dataset }}/contract">Add a data contract</a>{% endif %}
 </div>
 {% endif %}
 
