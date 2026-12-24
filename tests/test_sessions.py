@@ -20,7 +20,7 @@ def session(client) -> dict:
 
 
 def test_a_session_is_renewed_once_it_is_past_half_its_life(oidc, provider):  # noqa: F811
-    client = oidc(session_hours=4 * SECOND)
+    client = oidc(session_hours=6 * SECOND)
     sign_in(client, provider)
     first = session(client)
     assert first["auth_time"] == first["iat"]
@@ -28,7 +28,7 @@ def test_a_session_is_renewed_once_it_is_past_half_its_life(oidc, provider):  # 
     fresh = client.get("/api/pipelines")
     assert fresh.status_code == 200 and "set-cookie" not in fresh.headers  # plenty left
 
-    time.sleep(2.2)
+    time.sleep(3.5)
     renewed = client.get("/api/pipelines")
     cookie = renewed.headers["set-cookie"]
     assert cookie.startswith(f"{COOKIE}=") and "HttpOnly" in cookie and "SameSite=lax" in cookie
@@ -36,7 +36,7 @@ def test_a_session_is_renewed_once_it_is_past_half_its_life(oidc, provider):  # 
     assert second["exp"] > first["exp"] and second["auth_time"] == first["auth_time"]
     assert (second["org_id"], second["sub"]) == (first["org_id"], first["sub"])
 
-    time.sleep(2.2)  # past when the first session would have ended
+    time.sleep(3.5)  # past when the first session would have ended
     assert client.get("/api/pipelines").status_code == 200
 
 
@@ -49,21 +49,21 @@ def test_an_idle_session_still_ends(oidc, provider):  # noqa: F811
 
 
 def test_renewal_stops_at_the_limit_and_the_provider_is_asked_again(oidc, provider):  # noqa: F811
-    client = oidc(session_hours=2 * SECOND, session_max_hours=3 * SECOND)
+    client = oidc(session_hours=6 * SECOND, session_max_hours=8 * SECOND)
     sign_in(client, provider)
     began = session(client)["auth_time"]
-    time.sleep(1.2)
+    time.sleep(3.5)
     assert client.get("/api/pipelines").status_code == 200
-    assert session(client)["exp"] == began + 3  # renewed, but only up to the limit
-    time.sleep(1)
+    assert session(client)["exp"] == began + 8  # renewed, but only up to the limit
+    time.sleep(2)
     assert "set-cookie" not in client.get("/api/pipelines").headers  # nothing more to give
-    time.sleep(1.2)
+    time.sleep(3)
     assert client.get("/api/pipelines").status_code == 401
     assert client.get("/pipelines").headers["location"].startswith("/login")
 
 
 def test_an_open_report_keeps_its_session_alive(oidc, provider, example_yaml):  # noqa: F811
-    client = oidc(session_hours=3 * SECOND)
+    client = oidc(session_hours=6 * SECOND)
     sign_in(client, provider)
     register(client, example_yaml)
     run = client.post("/api/pipelines/fake-transactions/runs").json()
@@ -71,8 +71,8 @@ def test_an_open_report_keeps_its_session_alive(oidc, provider, example_yaml):  
     client.post(f"{REPORT}/start")
     assert client.get(REPORT).json()["status"] == "running"
 
-    for _ in range(3):  # nine seconds of a report asking for things: three sessions' worth
-        time.sleep(1.7)
+    for _ in range(4):  # 14 seconds of a report asking for things: over two sessions' worth
+        time.sleep(3.5)
         assert client.get(APP).status_code == 200  # the report's own request, via the proxy
     assert client.get("/api/pipelines").status_code == 200
     client.post(f"{REPORT}/stop")
@@ -91,9 +91,9 @@ def test_only_pipeyards_own_sessions_are_renewed(oidc, provider, client):  # noq
 
 
 def test_signing_out_is_not_undone_by_a_renewal(oidc, provider):  # noqa: F811
-    client = oidc(session_hours=2 * SECOND)
+    client = oidc(session_hours=4 * SECOND)
     sign_in(client, provider)
-    time.sleep(1.2)  # due a renewal
+    time.sleep(2.5)  # due a renewal
     out = client.get("/logout")
     assert COOKIE not in client.cookies and out.headers["set-cookie"].count(f"{COOKIE}=") == 1
     assert client.get("/api/pipelines").status_code == 401
