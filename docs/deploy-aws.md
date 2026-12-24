@@ -18,7 +18,8 @@ One command deploys pipeyard into your own AWS account as a single CloudFormatio
 
 ```sh
 task bootstrap                    # once per account and region: prepares CDK
-task deploy -- -c org_id=acme     # 5 to 10 minutes. org_id defaults to "demo"
+# 5 to 10 minutes. org_id defaults to "demo".
+task deploy -- -c org_id=acme -c certificate_arn=<arn> -c domain_name=pipeyard.example.com
 task outputs                      # the URL, bucket, ECR repository and user pool
 ```
 
@@ -49,7 +50,8 @@ The stack can sign people in three ways. Which one you get depends on what you p
 
 | You pass | You get |
 |---|---|
-| nothing | A Cognito user pool and pipeyard's own password form, over plain HTTP. For a first look only. |
+| nothing | An error. pipeyard will not deploy over plain HTTP unless you ask it to. |
+| `-c allow_insecure_http=true` | A Cognito user pool and pipeyard's own password form, over plain HTTP. For a first look with nothing real in it: passwords and data are not encrypted in transit, and every page carries a banner saying so. |
 | `-c certificate_arn=... -c domain_name=pipeyard.example.com` | HTTPS, and sign-in through Cognito's hosted page using OpenID Connect. pipeyard never sees a password. |
 | `-c oidc_issuer=... -c oidc_client_id=...` (with the certificate and domain) | Sign-in through your own provider (Okta, Entra ID, Keycloak...). No Cognito user pool is created. Add `-c oidc_org_claim=...` if your org claim is not called `org_id`. |
 
@@ -109,10 +111,12 @@ pipeyard can connect to a report container, but both can call *out* to anywhere 
 internet. To tighten: private subnets, VPC
 endpoints, and an egress allow-list.
 
-**Plain HTTP and a password form unless you bring a domain.** A bare load balancer has no
-certificate, so by default pipeyard is served over HTTP and signs people in with its own
-form, which sends the password unencrypted. That is for a first look only. See
-[Signing in](#signing-in) below for the two proper options.
+**Plain HTTP only if you ask for it.** A bare load balancer has no certificate, so
+without a domain and certificate pipeyard could only be served over HTTP, with its own
+sign-in form sending the password unencrypted. `task deploy` refuses to do that. For a
+first look you can pass `-c allow_insecure_http=true`: the deploy output then carries a
+warning, and so does every page. See [Signing in](#signing-in) below for the two proper
+options.
 That switches to HTTPS, redirects HTTP, and marks the session cookie `Secure`.
 
 **Run credentials travel as environment variables.** pipeyard assumes the run role with

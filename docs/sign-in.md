@@ -16,7 +16,7 @@ them back with proof.
 | | When it is used | What happens |
 |---|---|---|
 | **OpenID Connect** | Whenever `PIPEYARD_OIDC_ISSUER` is set | Sign-in happens at your provider |
-| **Cognito password form** | In AWS, with no provider configured and no HTTPS address | pipeyard shows a form and checks it against a Cognito user pool |
+| **Cognito password form** | In AWS, with no provider configured and deployed with `allow_insecure_http=true` | pipeyard shows a form and checks it against a Cognito user pool |
 | **Dev stub** | Locally, with nothing configured | Everyone is signed in as the org `demo`. No passwords at all. |
 
 Configuring a provider switches the other two off, including the dev stub's tokens.

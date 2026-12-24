@@ -93,6 +93,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
     storage = Storage(settings)
     auth = Auth(settings)
     templates = Jinja2Templates(directory=FsPath(__file__).parent / "templates")
+    templates.env.globals["insecure_http"] = settings.insecure_http
     query.install_extensions()
     if not settings.is_aws:
         storage.ensure_bucket()

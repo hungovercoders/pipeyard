@@ -78,6 +78,7 @@
     .report-frame { display: block; width: 100%; height: 76vh; background: #fff; }
     button.quiet { background: transparent; color: var(--text); border-color: var(--border); }
     button.danger { color: var(--bad); }
+    .insecure { background: var(--bad); color: #fff; padding: 9px 16px; text-align: center; font-size: 14px; }
     a.logs { font-size: 12.5px; margin-right: 10px; }
     button.link { background: none; border: 0; padding: 0; font-size: 12.5px; font-weight: 400; }
     .err.warn { color: var(--run); }
@@ -111,6 +112,10 @@
     </nav>
     {% if org_id %}<span class="org">org <code>{{ org_id }}</code> · <a href="/logout">sign out</a></span>{% endif %}
   </div></header>
+  {% if insecure_http %}<div class="insecure" role="alert"><strong>Not encrypted.</strong>
+    This pipeyard is served over plain HTTP, so passwords and data can be read in transit.
+    Use it for a first look only, and redeploy with a certificate before putting anything
+    real in it.</div>{% endif %}
   <main>{% block main %}{% endblock %}</main>
 </body>
 </html>
