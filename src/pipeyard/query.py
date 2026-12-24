@@ -27,6 +27,8 @@ RUN_COLUMNS = {
     "finished_at": "TIMESTAMPTZ",
     "row_count": "BIGINT",
     "error": "VARCHAR",
+    "image": "VARCHAR",
+    "image_digest": "VARCHAR",
 }
 MANIFEST_COLUMNS = {
     "dataset": "VARCHAR",

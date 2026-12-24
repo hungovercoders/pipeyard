@@ -48,6 +48,9 @@ class FakeApp:
         self.server.shutdown()
 
 
+DIGEST = "sha256:" + "ab12" * 16  # what the fake runner says every image is
+
+
 class FakeRunner:
     """Stands in for Docker: does what a contract-following container would do, in-process.
 
@@ -73,7 +76,7 @@ class FakeRunner:
         self.started.append({"job": job, "org_id": org_id, "run_id": run_id, "env": env})
         if job.port is not None:
             self.apps[run_id] = FakeApp(env)
-            self.states[run_id] = RunState(True)
+            self.states[run_id] = RunState(True, image_digest=DIGEST)
             return run_id
         prefix = env["OUTPUT_URI"].split("/", 3)[3]
         dataset = prefix.split("/")[3]
@@ -116,7 +119,7 @@ class FakeRunner:
                 prefix + contract.MANIFEST_FILE,
             )
         code = 1 if self.behaviour == "exit1_after_manifest" else 0
-        self.states[run_id] = RunState(False, code)
+        self.states[run_id] = RunState(False, code, image_digest=DIGEST)
         return run_id
 
     def poll(self, handle):

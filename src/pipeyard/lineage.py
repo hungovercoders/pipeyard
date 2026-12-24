@@ -54,6 +54,21 @@ def assertions_facet(assertions: list[dict]) -> dict:
     return _facet("1-1-0/DataQualityAssertionsDatasetFacet", assertions=assertions)
 
 
+IMAGE_FACET = (
+    "https://raw.githubusercontent.com/hungovercoders/pipeyard/main/schemas/ImageRunFacet.json"
+)
+
+
+def image_facet(image: str | None, digest: str | None) -> dict:
+    """Which container image a run used. A custom facet: the standard has none for this."""
+    fields = {k: v for k, v in (("image", image), ("digest", digest)) if v}
+    return {
+        "_producer": PRODUCER,
+        "_schemaURL": f"{IMAGE_FACET}#/$defs/ImageRunFacet",
+        **fields,
+    }
+
+
 def error_facet(message: str) -> dict:
     # The run is a container in any language, so there is no language to report.
     return _facet("1-0-1/ErrorMessageRunFacet", message=message, programmingLanguage="unknown")

@@ -37,6 +37,7 @@ from .lineage import (
     Lineage,
     assertions_facet,
     error_facet,
+    image_facet,
     job_type_facet,
     schema_facet,
     statistics_facet,
@@ -391,6 +392,9 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         if assertions:  # on a failed run too: which tests failed is the point
             output_facets["dataQualityAssertions"] = assertions_facet(assertions)
         extra = {"outputFacets": output_facets} if output_facets else {}
+        run_facets = {} if ok else {"errorMessage": error_facet(run.error or "failed")}
+        if run.image:
+            run_facets["pipeyard_image"] = image_facet(run.image, run.image_digest)
         event = lineage.event(
             "COMPLETE" if ok else "FAIL",
             org_id=run.org_id,
@@ -400,7 +404,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             when=run.finished_at,
             inputs=run_inputs(run.org_id, storage.get_pipeline(run.org_id, run.pipeline)),
             outputs=[lineage.dataset(run.org_id, run.dataset, facets, **extra)],
-            run_facets={} if ok else {"errorMessage": error_facet(run.error or "failed")},
+            run_facets=run_facets,
         )
         lineage.emit(run.org_id, run.run_id, event)
 
@@ -411,6 +415,9 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         except HTTPException:
             return  # the report was removed from pipeline.yaml while its app was running
         failed = event_type == "FAIL"
+        run_facets = {"errorMessage": error_facet(app_.error or "failed")} if failed else {}
+        if app_.image:
+            run_facets["pipeyard_image"] = image_facet(app_.image, app_.image_digest)
         event = lineage.event(
             event_type,
             org_id=app_.org_id,
@@ -419,7 +426,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             job_type=REPORT_JOB,
             when=app_.started_at if event_type == "START" else None,
             inputs=[lineage.dataset(app_.org_id, report.dataset)],
-            run_facets={"errorMessage": error_facet(app_.error or "failed")} if failed else {},
+            run_facets=run_facets,
         )
         lineage.emit(app_.org_id, app_.instance_id, event)
 
@@ -488,6 +495,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             if state.detail:
                 error += f"\n{state.detail}"
         run.status = "failed" if error else "succeeded"
+        run.image_digest = state.image_digest or None
         run.error = error
         run.finished_at = datetime.now(UTC)
         storage.put_run(run)
@@ -692,6 +700,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             started_at=datetime.now(UTC),
             timeout_seconds=spec.timeout_seconds,
             output_uri=output_uri,
+            image=spec.image,
         )
         try:
             job = Job(spec.name, spec.image, spec.cpu, spec.memory, spec.timeout_seconds)
@@ -824,8 +833,9 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             ready_path = base_path(app_.pipeline, app_.slug) + "/"
             if address and _answers(address, ready_path):
                 app_.status = "running"
-            if address != app_.address or app_.status == "running":
-                app_.address = address
+            digest = state.image_digest or app_.image_digest
+            if address != app_.address or app_.status == "running" or digest != app_.image_digest:
+                app_.address, app_.image_digest = address, digest
                 storage.put_report_app(app_)
         return app_
 
@@ -847,6 +857,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             expires_at=now + timedelta(seconds=report.lifetime_seconds),
             port=0,
             idle_timeout_seconds=report.idle_timeout_seconds,
+            image=report.image,
         )
         try:
             app_.port = pick_port()
@@ -889,6 +900,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             "name": report.name,
             "slug": report.slug,
             "image": report.image,
+            "image_digest": app_.image_digest if live else None,
             "dataset": report.dataset,
             "status": app_.status if app_ else "stopped",
             "url": base_path(spec.name, report.slug) + "/" if live else None,

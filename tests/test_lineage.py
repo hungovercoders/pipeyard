@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from pipeyard.app import create_app
 from pipeyard.auth import Auth
-from pipeyard.lineage import PRODUCER, run_uuid
+from pipeyard.lineage import IMAGE_FACET, PRODUCER, run_uuid
 from pipeyard.runner import RunState
 
 P = "/api/pipelines/fake-transactions"
@@ -37,7 +37,12 @@ def assert_well_formed(event: dict) -> None:
     assert event["eventTime"].endswith("Z") and "T" in event["eventTime"]
     assert str(uuid.UUID(event["run"]["runId"])) == event["run"]["runId"]
     assert event["job"]["namespace"] and event["job"]["name"]
-    facets = [*event["run"]["facets"].values(), *event["job"]["facets"].values()]
+    # pipeyard's own facets are named with its prefix, as the standard asks of custom ones.
+    custom = {k: v for k, v in event["run"]["facets"].items() if k.startswith("pipeyard_")}
+    for facet in custom.values():
+        assert facet["_producer"] == PRODUCER and facet["_schemaURL"].startswith(IMAGE_FACET)
+    standard = [v for k, v in event["run"]["facets"].items() if k not in custom]
+    facets = [*standard, *event["job"]["facets"].values()]
     for dataset in [*event["inputs"], *event["outputs"]]:
         assert dataset["namespace"].startswith("s3://") and not dataset["name"].startswith("/")
         facets += [*dataset["facets"].values(), *dataset.get("outputFacets", {}).values()]
@@ -74,7 +79,7 @@ def test_a_successful_run(client, org, settings, example_yaml):
         {"name": "amount", "type": "DOUBLE"},
         {"name": "owner", "type": "VARCHAR"},
     ]
-    assert complete["run"]["facets"] == {}
+    assert set(complete["run"]["facets"]) == {"pipeyard_image"}  # no error facet
 
 
 def test_a_failed_run(client, runner, example_yaml):
