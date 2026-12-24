@@ -19,11 +19,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - uses: arduino/setup-task@v2
+      - uses: arduino/setup-task@v3
         with:
           version: 3.x
           repo-token: ${{ secrets.GITHUB_TOKEN }}
@@ -34,17 +34,36 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - uses: arduino/setup-task@v2
+      - uses: arduino/setup-task@v3
         with:
           version: 3.x
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-      # `task test` builds and starts the AWS Emulator with Docker (preinstalled on the
-      # runner), then runs pytest against it. The CDK template tests need Node, which the
-      # runner also provides.
+      # The emulator image takes about two minutes to build (a 200 MB package from AWS), so
+      # keep it between runs. The key is the Dockerfile, so CI also tests against one fixed
+      # emulator build until emulator/Dockerfile changes, not whatever AWS published today.
+      - name: Restore the emulator image
+        id: emulator
+        uses: actions/cache@v6
+        with:
+          path: ~/emulator-image.tar
+          key: emulator-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('emulator/Dockerfile') }}
+      - name: Load the emulator image
+        if: steps.emulator.outputs.cache-hit == 'true'
+        run: docker load --input ~/emulator-image.tar
+      - name: Build the emulator image
+        if: steps.emulator.outputs.cache-hit != 'true'
+        run: |
+          docker compose build aws
+          docker save pipeyard-aws-emulator --output ~/emulator-image.tar
+      - name: Emulator version
+        run: docker run --rm --entrypoint aws-emulator pipeyard-aws-emulator --version
+      # `task test` starts the AWS Emulator with Docker (preinstalled on the runner), then
+      # runs pytest against it. The CDK template tests need Node, which the runner also
+      # provides.
       - run: task test
       - name: Emulator logs
         if: failure()
