@@ -178,7 +178,7 @@ flowchart LR
 A few choices keep it small:
 
 - **S3 is the only storage.** Pipelines are YAML objects, run records are JSON objects, data
-  is Parquet. The lists in the UI are DuckDB queries over a prefix.
+  is Parquet. Run records are small JSON objects, kept in memory so lists stay fast.
 - **Almost no background work.** One small sweep, every 15 seconds, settles runs whose
   container has stopped and stops idle reports. There is no queue and no worker process.
 - **One process.** The API and the UI are the same FastAPI app. The UI is server-rendered
@@ -270,7 +270,7 @@ task lint        # ruff
 src/pipeyard/
   contract.py   the rules: pipeline.yaml, manifest, run record, S3 key layout
   storage.py    S3 reads and writes, org-scoped credentials
-  query.py      DuckDB: the run and dataset lists
+  query.py      DuckDB: the dataset list, and reading a run's output
   datacontract.py  ODCS data contracts: parsing and checking a run against one
   lineage.py    OpenLineage events for runs and reports
   runner.py     one interface, two runners: Docker and Fargate

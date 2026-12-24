@@ -1,6 +1,6 @@
 <div id="runs" class="card scroll"
      {% if runs | selectattr("status", "equalto", "running") | list %}
-     hx-get="/pipelines/{{ spec.name }}/runs" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+     hx-get="/pipelines/{{ spec.name }}/runs{% if before %}?before={{ before }}{% endif %}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   {% if runs %}
   <table>
     <tr><th>Run</th><th>Status</th><th>Started (UTC)</th><th class="num">Duration</th><th class="num">Rows</th><th></th></tr>
@@ -15,10 +15,17 @@
       <td class="num">{% if r.finished_at %}{{ (r.finished_at - r.started_at).total_seconds() | round(1) }} s{% else %}–{% endif %}</td>
       <td class="num">{{ "{:,}".format(r.row_count) if r.row_count is not none else "–" }}</td>
       <td class="num"><a class="logs" href="/runs/{{ r.run_id }}/logs" target="_blank" rel="noopener">Logs</a>
-        {% if r.status != "running" and can_edit %}<button class="link danger" hx-post="/pipelines/{{ spec.name }}/runs/{{ r.run_id }}/delete" hx-target="#runs" hx-swap="outerHTML"
+        {% if r.status != "running" and can_edit %}<button class="link danger" hx-post="/pipelines/{{ spec.name }}/runs/{{ r.run_id }}/delete{% if before %}?before={{ before }}{% endif %}" hx-target="#runs" hx-swap="outerHTML"
         hx-confirm="Delete run {{ r.run_id }}{% if r.status == "succeeded" %} and the {{ "{:,}".format(r.row_count or 0) }} rows it wrote{% endif %}?">Delete</button>{% endif %}</td>
     </tr>
     {% endfor %}
   </table>
+  {% if before or older %}
+  <div class="pager">
+    {% if before %}<button class="link" hx-get="/pipelines/{{ spec.name }}/runs" hx-target="#runs" hx-swap="outerHTML">Newest runs</button>{% endif %}
+    {% if older %}<button class="link" hx-get="/pipelines/{{ spec.name }}/runs?before={{ older }}" hx-target="#runs" hx-swap="outerHTML">Older runs</button>{% endif %}
+  </div>
+  {% endif %}
+  {% elif before %}<div class="empty">No older runs. <button class="link" hx-get="/pipelines/{{ spec.name }}/runs" hx-target="#runs" hx-swap="outerHTML">Newest runs</button></div>
   {% else %}<div class="empty">No runs yet. Trigger one above.</div>{% endif %}
 </div>

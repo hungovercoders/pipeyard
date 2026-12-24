@@ -17,21 +17,6 @@ from . import contract
 from .config import Settings
 from .storage import org_credentials
 
-RUN_COLUMNS = {
-    "warnings": "VARCHAR",
-    "run_id": "VARCHAR",
-    "pipeline": "VARCHAR",
-    "dataset": "VARCHAR",
-    "status": "VARCHAR",
-    "started_at": "TIMESTAMPTZ",
-    "finished_at": "TIMESTAMPTZ",
-    "row_count": "BIGINT",
-    "error": "VARCHAR",
-    "image": "VARCHAR",
-    "image_digest": "VARCHAR",
-    "contract_version": "VARCHAR",
-    "scheduled_for": "TIMESTAMPTZ",
-}
 MANIFEST_COLUMNS = {
     "dataset": "VARCHAR",
     "run_id": "VARCHAR",
@@ -97,16 +82,6 @@ def _read_json(con: duckdb.DuckDBPyConnection, glob: str, columns: dict[str, str
         raise
     names = [d[0] for d in cur.description]
     return [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
-
-
-def list_runs(settings: Settings, org_id: str, pipeline: str | None = None) -> list[dict]:
-    con, root = _connect(settings, org_id)
-    with con:
-        runs = _read_json(con, f"{root}runs/*.json", RUN_COLUMNS)
-    if pipeline is not None:
-        runs = [r for r in runs if r["pipeline"] == pipeline]
-    # By start time; the id only breaks ties (it orders runs to the second, no finer).
-    return sorted(runs, key=lambda r: (r["started_at"], r["run_id"]), reverse=True)
 
 
 def _committed(runs: list[dict]) -> list[dict]:
