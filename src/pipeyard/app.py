@@ -57,6 +57,7 @@ reports:
 """
 
 FARGATE_REPORT_PORT = 8080
+USAGE_SAVE_SECONDS = 60  # how often a report's last use is written to S3, at most
 SWEEP_SECONDS = 15  # how often finished runs and idle report apps are looked for
 log = logging.getLogger("pipeyard")
 ROUTE_CACHE_SECONDS = 15
@@ -88,9 +89,13 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         async def sweeper() -> None:
+            try:
+                await run_in_threadpool(adopt_reports)
+            except Exception:  # noqa: BLE001 - reports are then picked up when next opened
+                log.exception("adopt_reports failed")
             while True:
                 await asyncio.sleep(SWEEP_SECONDS)
-                for sweep in (settle_runs, sweep_idle):
+                for sweep in (settle_runs, save_usage, sweep_idle):
                     try:
                         await run_in_threadpool(sweep)
                     except Exception:  # noqa: BLE001 - keep sweeping whatever one pass hits
@@ -665,8 +670,8 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 
     recent_ports: dict[int, float] = {}  # local ports handed out in the last minute
     routes: dict[tuple[str, str, str], tuple[float, str]] = {}  # proxy targets, briefly cached
-    # Scale to zero: when each live app was last used. In memory, so after a restart an app
-    # counts as just used, and its lifetime is the backstop if nobody ever comes back.
+    # Scale to zero: when each live app was last used. Kept in memory and saved to S3 about
+    # once a minute, so a restart picks up where it left off (adopt_reports).
     usage: dict[tuple[str, str, str], dict] = {}
 
     def touch(app_: ReportApp) -> dict:
@@ -687,6 +692,37 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return idle
 
     app.state.sweep_idle = sweep_idle
+
+    def save_usage(now: float | None = None) -> int:
+        """Note in S3 when each live app was last used, at most once a minute each."""
+        now, saved = now or time.time(), 0
+        for key, entry in list(usage.items()):
+            used = now if entry["sockets"] else entry["last"]  # an open socket is use
+            if used - entry.get("saved", 0) >= USAGE_SAVE_SECONDS:
+                storage.put_report_used(*key, used)
+                entry["saved"] = used
+                saved += 1
+        return saved
+
+    def adopt_reports() -> int:
+        """After a restart, take over the report apps the last process left running.
+
+        Each resumes its idle clock from when it was last known to be used, so an app
+        nobody comes back to is still stopped on time rather than at its hard lifetime.
+        """
+        adopted = 0
+        for org_id in sorted({org for org, _ in runner.known()}):
+            for app_ in storage.list_report_apps(org_id):
+                key = (app_.org_id, app_.pipeline, app_.slug)
+                if app_.status == "stopped" or key in usage:
+                    continue
+                used = storage.get_report_used(*key)
+                entry = touch(app_)
+                entry["last"] = entry["saved"] = used or app_.started_at.timestamp()
+                adopted += 1
+        return adopted
+
+    app.state.save_usage, app.state.adopt_reports = save_usage, adopt_reports
 
     def get_report(org_id: str, name: str, slug: str) -> tuple[PipelineSpec, Report]:
         spec = get_pipeline(org_id, name)
