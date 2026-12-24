@@ -49,6 +49,11 @@ def statistics_facet(row_count: int) -> dict:
     return _facet("1-0-2/OutputStatisticsOutputDatasetFacet", rowCount=row_count)
 
 
+def assertions_facet(assertions: list[dict]) -> dict:
+    """Every data contract test made on a run, passed or not."""
+    return _facet("1-1-0/DataQualityAssertionsDatasetFacet", assertions=assertions)
+
+
 def error_facet(message: str) -> dict:
     # The run is a container in any language, so there is no language to report.
     return _facet("1-0-1/ErrorMessageRunFacet", message=message, programmingLanguage="unknown")

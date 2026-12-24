@@ -33,7 +33,14 @@ from . import contract, datacontract, proxy, query
 from .auth import COOKIE, LOGIN_COOKIE, Auth, AuthError
 from .config import DEV_SECRET, Settings
 from .contract import ContractError, PipelineSpec, Report, ReportApp, RunRecord
-from .lineage import Lineage, error_facet, job_type_facet, schema_facet, statistics_facet
+from .lineage import (
+    Lineage,
+    assertions_facet,
+    error_facet,
+    job_type_facet,
+    schema_facet,
+    statistics_facet,
+)
 from .runner import TIMEOUT_EXIT_CODE, Job, Runner, make_runner
 from .storage import Storage, org_credentials
 
@@ -333,21 +340,26 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         text = storage.get_data_contract(org_id, dataset)
         return datacontract.parse(text, dataset) if text is not None else None
 
-    def contract_problem(run: RunRecord) -> str | None:
-        """If the run's dataset has a data contract, check what the run wrote against it."""
+    def contract_problem(run: RunRecord) -> tuple[str | None, list[dict]]:
+        """If the run's dataset has a data contract, check what the run wrote against it.
+
+        Returns the problem, if any, and every test that was made, for the lineage event.
+        """
         dc = load_data_contract(run.org_id, run.dataset)
         if dc is None:
-            return None
+            return None, []
         run.contract_version = dc.version
         try:
             with query.RunOutput(settings, run.org_id, run.dataset, run.run_id) as out:
-                problems, warnings = datacontract.check(dc, run.dataset, out)
+                problems, warnings, assertions = datacontract.check_all(dc, run.dataset, out)
         except query.duckdb.Error as e:
-            return f"could not check the run against its data contract: {str(e).splitlines()[0]}"
+            problem = str(e).splitlines()[0]
+            return f"could not check the run against its data contract: {problem}", []
         run.warnings = "\n".join(f"- {w}" for w in warnings) or None
         if not problems:
-            return None
-        return f"data contract {dc.label} is not met:\n" + "\n".join(f"- {p}" for p in problems)
+            return None, assertions
+        listed = "\n".join(f"- {p}" for p in problems)
+        return f"data contract {dc.label} is not met:\n{listed}", assertions
 
     # --- lineage (OpenLineage) ---------------------------------------------------------
 
@@ -370,12 +382,15 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         )
         lineage.emit(run.org_id, run.run_id, event)
 
-    def emit_run_end(run: RunRecord, columns: list[dict]) -> None:
+    def emit_run_end(
+        run: RunRecord, columns: list[dict], assertions: list[dict] | None = None
+    ) -> None:
         ok = run.status == "succeeded"
         facets = {"schema": schema_facet(columns)} if ok and columns else {}
-        extra = (
-            {"outputFacets": {"outputStatistics": statistics_facet(run.row_count)}} if ok else {}
-        )
+        output_facets = {"outputStatistics": statistics_facet(run.row_count)} if ok else {}
+        if assertions:  # on a failed run too: which tests failed is the point
+            output_facets["dataQualityAssertions"] = assertions_facet(assertions)
+        extra = {"outputFacets": output_facets} if output_facets else {}
         event = lineage.event(
             "COMPLETE" if ok else "FAIL",
             org_id=run.org_id,
@@ -440,6 +455,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         if state.running:
             return run
         columns: list[dict] = []  # what the run declared it wrote, for its lineage event
+        assertions: list[dict] = []  # the data contract tests made on it, likewise
         if state.gone:
             # Another request may have settled this run and cleaned up in the meantime.
             latest = storage.get_run(run.org_id, run.run_id)
@@ -462,7 +478,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
                     manifest = contract.parse_manifest(text, dataset=run.dataset, run_id=run.run_id)
                     run.row_count = manifest.row_count
                     columns = [c.model_dump() for c in manifest.schema_]
-                    error = contract_problem(run)
+                    error, assertions = contract_problem(run)
                 except ContractError as e:
                     error = str(e)
         elif state.exit_code is None:
@@ -475,7 +491,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         run.error = error
         run.finished_at = datetime.now(UTC)
         storage.put_run(run)
-        emit_run_end(run, columns)
+        emit_run_end(run, columns, assertions)
         if error:
             # Report apps read the dataset's files directly, so a failed run must not leave
             # any behind: after this, a run= directory with a manifest is always a good one.

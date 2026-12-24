@@ -221,6 +221,7 @@ class Rule:
     percent: bool = False
     operators: dict = field(default_factory=dict)
     skipped: str | None = None
+    kind: str = "unique"  # what sort of test it is, for lineage: a metric name or custom_sql
 
     def requirement(self) -> str:
         unit = "%" if self.percent else ""
@@ -417,6 +418,7 @@ def rules(contract: DataContract, dataset: str) -> list[Rule]:
                 continue
             name = q.name or q.id or q.metric or q.rule or f"{q.kind} rule"
             rule.label = f"'{name}'{on}"
+            rule.kind = "custom_sql" if q.kind == "sql" else (q.metric or q.rule or "custom")
             rule.column = prop.column if prop else None
             rule.columns = rule.columns or ([prop.column] if prop else [])
             if (q.severity or "").lower() in ("warning", "info"):
@@ -428,7 +430,16 @@ def rules(contract: DataContract, dataset: str) -> list[Rule]:
 
 
 def check(contract: DataContract, dataset: str, out) -> tuple[list[str], list[str]]:
-    """Compare what a run wrote with the contract: (problems, warnings).
+    """Compare what a run wrote with the contract: (problems, warnings)."""
+    problems, warnings, _ = check_all(contract, dataset, out)
+    return problems, warnings
+
+
+def check_all(contract: DataContract, dataset: str, out) -> tuple[list[str], list[str], list[dict]]:
+    """Compare what a run wrote with the contract: (problems, warnings, assertions).
+
+    ``assertions`` lists every test made, passed or not, in the shape of OpenLineage's
+    data quality assertions facet.
 
     ``out`` is the run's data: ``columns`` (name -> DuckDB type), ``aggregates(exprs)`` and
     ``scalar(sql)``; see query.RunOutput. Problems fail the run. Warnings are rules of
@@ -439,6 +450,15 @@ def check(contract: DataContract, dataset: str, out) -> tuple[list[str], list[st
     columns: dict[str, str] = out.columns
     problems: list[str] = []
     warnings: list[str] = []
+    assertions: list[dict] = []
+
+    def tested(kind: str, column: str | None, problem: str | None, **more) -> None:
+        entry = {"assertion": kind, "success": problem is None, "severity": "error", **more}
+        if column:
+            entry["column"] = column
+        assertions.append({k: v for k, v in entry.items() if v is not None})
+        if problem:
+            problems.append(problem)
 
     # 1. The schema: every property present, of the right type, and filled in if required.
     required = [p.column for p in table.properties if p.required and p.column in columns]
@@ -449,15 +469,30 @@ def check(contract: DataContract, dataset: str, out) -> tuple[list[str], list[st
     total = measured["total"]
     nulls = {c: measured[f"null_{i}"] for i, c in enumerate(required)}
     for prop in table.properties:
-        if prop.column not in columns:
-            problems.append(f"column '{prop.column}' is missing")
+        missing = prop.column not in columns
+        tested(
+            "column_exists", prop.column, f"column '{prop.column}' is missing" if missing else None
+        )
+        if missing:
             continue
         problem = type_problem(prop, columns[prop.column])
-        if problem:
-            problems.append(f"column '{prop.column}' {problem}")
-        if nulls.get(prop.column):
-            problems.append(
-                f"column '{prop.column}' is required but has {nulls[prop.column]:,} null values"
+        tested(
+            "type",
+            prop.column,
+            f"column '{prop.column}' {problem}" if problem else None,
+            expected=prop.logicalType,
+            actual=columns[prop.column],
+        )
+        if prop.required:
+            count = nulls.get(prop.column) or 0
+            tested(
+                "not_null",
+                prop.column,
+                f"column '{prop.column}' is required but has {count:,} null values"
+                if count
+                else None,
+                expected="0",
+                actual=str(count),
             )
 
     # 2. The quality rules whose columns exist (a missing column is already reported above).
@@ -489,6 +524,7 @@ def check(contract: DataContract, dataset: str, out) -> tuple[list[str], list[st
                 failures[id(rule)] = str(e).splitlines()[0]
 
     for rule in runnable:
+        message, found = None, None
         if id(rule) in failures:
             message = f"quality rule {rule.label} could not be evaluated: {failures[id(rule)]}"
         else:
@@ -500,12 +536,26 @@ def check(contract: DataContract, dataset: str, out) -> tuple[list[str], list[st
                     value = value if isinstance(value, bool) else float(value)
                 if rule.percent:
                     value = 100 * value / total if total else 0.0
-                if rule.holds(value):
-                    continue
                 found = f"{_show(value)}{'%' if rule.percent else ''}"
-                message = f"quality rule {rule.label} is not met: {rule.summary}, but it is {found}"
-        (warnings if rule.severity != "error" else problems).append(message)
-    return problems, warnings
+                if not rule.holds(value):
+                    message = (
+                        f"quality rule {rule.label} is not met: {rule.summary}, but it is {found}"
+                    )
+        entry = {
+            "assertion": rule.kind,
+            "success": message is None,
+            "severity": "error" if rule.severity == "error" else "warn",
+            "name": rule.label,
+            "expected": rule.summary,
+            "actual": found,
+            "column": rule.column,
+            "content": rule.query,
+            "contentType": "sql" if rule.query else None,
+        }
+        assertions.append({k: v for k, v in entry.items() if v is not None})
+        if message:
+            (warnings if rule.severity != "error" else problems).append(message)
+    return problems, warnings, assertions
 
 
 def starter(dataset: str, schema: list[dict]) -> str:
