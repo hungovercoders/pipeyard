@@ -1,8 +1,8 @@
 """CDK entry point.
 
 Context (all optional), passed as -c name=value:
-  org_id, certificate_arn, domain_name, oidc_issuer, oidc_client_id, oidc_org_claim,
-  openlineage_url. See docs/deploy-aws.md and docs/sign-in.md.
+  org_id, certificate_arn, domain_name, allow_insecure_http, oidc_issuer, oidc_client_id,
+  oidc_org_claim, openlineage_url. See docs/deploy-aws.md and docs/sign-in.md.
 """
 
 import aws_cdk as cdk
@@ -16,6 +16,7 @@ PipeyardStack(
     certificate_arn=app.node.try_get_context("certificate_arn"),
     openlineage_url=app.node.try_get_context("openlineage_url"),
     domain_name=app.node.try_get_context("domain_name"),
+    allow_insecure_http=str(app.node.try_get_context("allow_insecure_http")).lower() == "true",
     oidc_issuer=app.node.try_get_context("oidc_issuer"),
     oidc_client_id=app.node.try_get_context("oidc_client_id"),
     oidc_org_claim=app.node.try_get_context("oidc_org_claim"),

@@ -37,6 +37,7 @@ class PipeyardStack(Stack):
         org_id: str,
         certificate_arn: str | None = None,
         domain_name: str | None = None,
+        allow_insecure_http: bool = False,
         oidc_issuer: str | None = None,
         oidc_client_id: str | None = None,
         oidc_org_claim: str | None = None,
@@ -139,6 +140,14 @@ class PipeyardStack(Stack):
             if certificate_arn
             else None
         )
+        if not certificate and not allow_insecure_http:
+            raise ValueError(
+                "pipeyard needs a certificate to serve HTTPS: pass -c certificate_arn=... and "
+                "-c domain_name=... (see docs/deploy-aws.md). Without one, sign-in details "
+                "and everything else would cross the internet unencrypted. To deploy over "
+                "plain HTTP anyway, for a first look with nothing real in it, add "
+                "-c allow_insecure_http=true."
+            )
         # Where browsers reach pipeyard. Known only when you bring a domain and certificate.
         public_url = f"https://{domain_name}" if certificate and domain_name else None
 
@@ -250,6 +259,7 @@ class PipeyardStack(Stack):
                     "PIPEYARD_RUN_LOG_PREFIX": "run",
                     "PIPEYARD_REPORT_SECURITY_GROUP": report_security_group.security_group_id,
                     "PIPEYARD_SECURE_COOKIES": "true" if certificate else "false",
+                    "PIPEYARD_INSECURE_HTTP": "false" if certificate else "true",
                 },
             ),
         )
@@ -333,6 +343,13 @@ class PipeyardStack(Stack):
         scheme = "https://" if certificate else "http://"
         address = scheme + service.load_balancer.load_balancer_dns_name
         CfnOutput(self, "Url", value=public_url or address)
+        if not certificate:
+            CfnOutput(
+                self,
+                "Warning",
+                value="Served over plain HTTP: passwords and data are not encrypted in "
+                "transit. Redeploy with certificate_arn and domain_name before real use.",
+            )
         if public_url:  # point your domain's DNS at this
             CfnOutput(
                 self, "LoadBalancerDnsName", value=service.load_balancer.load_balancer_dns_name

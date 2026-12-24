@@ -211,7 +211,7 @@ for everything belonging to the first, including its running report apps.
 
 ```sh
 task bootstrap                         # once per account and region
-task deploy -- -c org_id=acme          # 5 to 10 minutes
+task deploy -- -c org_id=acme -c certificate_arn=<arn> -c domain_name=pipeyard.example.com
 task create-user EMAIL=you@example.com PASSWORD='Choose-a-strong-1!'
 task push-example                      # put the example images in ECR
 task demo-aws                          # the same demo, now on Fargate
@@ -224,8 +224,9 @@ your own provider).
 > **Read this first.** The AWS path is covered by `cdk synth`, template assertions and
 > stubbed AWS clients, but **it has not yet been deployed to a real account**. Expect to
 > fix a detail or two on the first deploy. And v0 makes deliberate cost-saving tradeoffs:
-> public subnets with open egress, and plain HTTP with a password form unless you supply a
-> domain and certificate.
+> public subnets with open egress. A deploy needs a domain and certificate for HTTPS; for a
+> first look without one, add `-c allow_insecure_http=true`, and every page will say that
+> it is not encrypted.
 
 [docs/deploy-aws.md](docs/deploy-aws.md) has the full steps, what gets created, and each
 tradeoff with its fix.

@@ -61,6 +61,8 @@ class Settings:
         default_factory=lambda: _env("PIPEYARD_REPORT_SECURITY_GROUP")
     )
     secure_cookies: bool = field(default_factory=lambda: _env("PIPEYARD_SECURE_COOKIES") == "true")
+    # Set by the stack when it was deployed without a certificate. Shown on every page.
+    insecure_http: bool = field(default_factory=lambda: _env("PIPEYARD_INSECURE_HTTP") == "true")
 
     # Sign-in with any OpenID Connect provider. Setting the issuer switches it on, in either
     # mode, and switches the dev stub and the Cognito password form off.

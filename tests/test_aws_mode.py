@@ -475,7 +475,9 @@ def template():
     from aws_cdk.assertions import Template
     from stack import PipeyardStack
 
-    return Template.from_stack(PipeyardStack(cdk.App(), "t", org_id="demo")).to_json()
+    return Template.from_stack(
+        PipeyardStack(cdk.App(), "t", org_id="demo", allow_insecure_http=True)
+    ).to_json()
 
 
 def _resources(template, type_):
@@ -547,7 +549,10 @@ def test_stack_openlineage_url_is_optional(template):
     from aws_cdk.assertions import Template
     from stack import PipeyardStack
 
-    stack = PipeyardStack(cdk.App(), "t2", org_id="demo", openlineage_url="https://lineage.example")
+    stack = PipeyardStack(
+        cdk.App(), "t2", org_id="demo", openlineage_url="https://lineage.example",
+        allow_insecure_http=True,
+    )  # fmt: skip
     assert env(Template.from_stack(stack).to_json())["OPENLINEAGE_URL"] == "https://lineage.example"
 
 
@@ -556,6 +561,9 @@ def _stack(**kwargs) -> dict:
     from aws_cdk.assertions import Template
     from stack import PipeyardStack
 
+    # Most stack tests are not about HTTPS; those that are pass a certificate, or say no.
+    if "certificate_arn" not in kwargs:
+        kwargs.setdefault("allow_insecure_http", True)
     return Template.from_stack(PipeyardStack(cdk.App(), "s", org_id="demo", **kwargs)).to_json()
 
 
@@ -649,3 +657,46 @@ def test_stack_shape(template):
         "UserPoolClientId",
         "OrgId",
     }
+
+
+CERT = "arn:aws:acm:eu-west-2:111111111111:certificate/abc"
+
+
+def test_stack_refuses_plain_http_unless_asked():
+    with pytest.raises(ValueError, match="needs a certificate to serve HTTPS") as e:
+        _stack(allow_insecure_http=False)
+    assert "allow_insecure_http=true" in str(e.value)
+    with pytest.raises(ValueError, match="needs a certificate"):  # your own provider too
+        _stack(
+            allow_insecure_http=False,
+            oidc_issuer="https://idp.example.com",
+            oidc_client_id="pipeyard",
+        )
+
+
+def test_stack_over_plain_http_says_so_everywhere():
+    tpl = _stack(allow_insecure_http=True)
+    assert _control_plane_env(tpl)["PIPEYARD_INSECURE_HTTP"] == "true"
+    assert "plain HTTP" in tpl["Outputs"]["Warning"]["Value"]
+
+
+def test_stack_with_a_certificate_needs_no_permission_and_carries_no_warning():
+    tpl = _stack(certificate_arn=CERT, domain_name="pipeyard.example.com")
+    assert _control_plane_env(tpl)["PIPEYARD_INSECURE_HTTP"] == "false"
+    assert "Warning" not in tpl["Outputs"]
+
+
+def test_every_page_warns_when_served_over_plain_http(settings, storage, runner):
+    import dataclasses
+
+    from fastapi.testclient import TestClient
+
+    from pipeyard.app import create_app
+    from pipeyard.auth import Auth
+
+    for insecure in (True, False):
+        s = dataclasses.replace(settings, insecure_http=insecure)
+        client = TestClient(create_app(s, runner), follow_redirects=False)
+        client.headers["Authorization"] = f"Bearer {Auth(s).dev_token('acme')}"
+        for path in ("/pipelines", "/datasets", "/register"):
+            assert ("Not encrypted." in client.get(path).text) is insecure, path
