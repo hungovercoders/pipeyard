@@ -42,6 +42,7 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.ruff.lint.per-file-ignores]
+"docs/design/*.py" = ["E501"]  # a spike, read top to bottom: long lines beat wrapped SQL
 # Tables of test cases read better one case per line.
 "tests/test_dataquality.py" = ["E501"]
 
