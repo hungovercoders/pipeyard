@@ -188,13 +188,37 @@ class Storage:
                 return True
         return False
 
-    def delete_output(self, org_id: str, dataset: str, run_id: str) -> None:
-        """Remove what a failed run left behind, so readers of the dataset never see it."""
-        prefix = contract.output_prefix(org_id, dataset, run_id)
+    def _delete_prefix(self, org_id: str, prefix: str) -> None:
+        # Every prefix comes from contract.py, so it starts with this org's own prefix and
+        # ends with "/": nothing outside the org, and no sibling with a longer name.
+        assert prefix.startswith(contract.org_prefix(org_id)) and prefix.endswith("/")
         s3 = self._s3(org_id)
         for page in s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
             for obj in page.get("Contents", []):
                 s3.delete_object(Bucket=self.bucket, Key=obj["Key"])
+
+    def delete_output(self, org_id: str, dataset: str, run_id: str) -> None:
+        """Remove what a failed run left behind, so readers of the dataset never see it."""
+        self._delete_prefix(org_id, contract.output_prefix(org_id, dataset, run_id))
+
+    def delete_run(self, org_id: str, dataset: str, run_id: str) -> None:
+        """Remove a run entirely: its data, its lineage events, and last its record.
+
+        The record goes last. Until then the run is still listed, so a delete that stops
+        half way can be repeated; and once it has gone nothing counts its data.
+        """
+        self.delete_output(org_id, dataset, run_id)
+        self._delete_prefix(org_id, contract.lineage_prefix(org_id, run_id))
+        self._s3(org_id).delete_object(Bucket=self.bucket, Key=contract.run_key(org_id, run_id))
+
+    def delete_dataset_files(self, org_id: str, dataset: str) -> None:
+        """Anything left under the dataset that no run record accounts for."""
+        self._delete_prefix(org_id, contract.dataset_prefix(org_id, dataset))
+
+    def delete_pipeline(self, org_id: str, name: str) -> None:
+        """The definition and its report app records. Runs and data are separate."""
+        self._delete_prefix(org_id, contract.report_apps_prefix(org_id, name))
+        self._delete_prefix(org_id, contract.pipeline_prefix(org_id, name))
 
     # report apps
 

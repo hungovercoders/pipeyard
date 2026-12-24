@@ -101,7 +101,8 @@ def list_runs(settings: Settings, org_id: str, pipeline: str | None = None) -> l
         runs = _read_json(con, f"{root}runs/*.json", RUN_COLUMNS)
     if pipeline is not None:
         runs = [r for r in runs if r["pipeline"] == pipeline]
-    return sorted(runs, key=lambda r: r["run_id"], reverse=True)
+    # By start time; the id only breaks ties (it orders runs to the second, no finer).
+    return sorted(runs, key=lambda r: (r["started_at"], r["run_id"]), reverse=True)
 
 
 def _committed(runs: list[dict]) -> list[dict]:
@@ -117,7 +118,7 @@ def _committed(runs: list[dict]) -> list[dict]:
         and re.fullmatch(contract.DATASET_NAME, r["dataset"] or "")
         and contract.RUN_ID_RE.fullmatch(r["run_id"] or "")
     ]
-    return sorted(ok, key=lambda r: r["run_id"])
+    return sorted(ok, key=lambda r: (r["started_at"], r["run_id"]))
 
 
 def list_datasets(settings: Settings, org_id: str, runs: list[dict]) -> list[dict]:

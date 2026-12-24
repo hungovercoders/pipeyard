@@ -157,12 +157,15 @@ Everything the UI does is available as JSON. Send `Authorization: Bearer <token>
 | `POST /api/pipelines` | Register or replace a pipeline. The body is the YAML. Invalid YAML returns 422 with a list of errors. |
 | `GET /api/pipelines` | List pipelines |
 | `GET /api/pipelines/{name}` | One pipeline |
+| `DELETE /api/pipelines/{name}` | Remove a pipeline and stop its reports. Its runs and dataset stay. 409 while a run is in progress. |
 | `POST /api/pipelines/{name}/runs` | Trigger a run. Returns the run record. |
 | `GET /api/pipelines/{name}/runs` | A pipeline's runs, newest first |
 | `GET /api/runs/{run_id}` | One run. Poll this until `status` is no longer `running`. |
 | `GET /api/runs/{run_id}/lineage` | The [OpenLineage](lineage.md) events recorded for a run or a report start |
 | `GET /api/datasets/{dataset}/lineage` | What writes a dataset and what reads it |
+| `DELETE /api/runs/{run_id}` | Remove a run with its data and lineage events. 409 while it is running. |
 | `GET /api/datasets` | Datasets, with row counts, schema and contract summary |
+| `DELETE /api/datasets/{dataset}` | Remove a dataset: its runs, its files and its contract. 409 while a run is writing to it. |
 | `PUT /api/datasets/{dataset}/contract` | Register or replace a dataset's data contract. The body is an ODCS document. |
 | `GET`, `DELETE /api/datasets/{dataset}/contract` | Read it back as YAML, or remove it |
 | `GET /api/pipelines/{name}/reports/{slug}` | A report's state: `stopped`, `starting` or `running`, and its URL. `slug` is the report name in lower case with dashes, e.g. `coffee-dashboard`. |

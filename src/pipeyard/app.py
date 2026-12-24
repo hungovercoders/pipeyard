@@ -18,7 +18,13 @@ from urllib.parse import parse_qs, quote
 import httpx
 from fastapi import Body, Depends, FastAPI, HTTPException, Path, Request, WebSocket
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.templating import Jinja2Templates
 
 from . import contract, datacontract, proxy, query
@@ -407,7 +413,81 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             # any behind: after this, a run= directory with a manifest is always a good one.
             storage.delete_output(run.org_id, run.dataset, run.run_id)
         runner.cleanup(run.handle)  # only after the outcome is saved
+        try:
+            apply_retention(run.org_id, run.pipeline)
+        except Exception:  # noqa: BLE001 - tidying up must never undo a settled run
+            log.exception("retention failed for pipeline %s", run.pipeline)
         return run
+
+    # --- deleting ----------------------------------------------------------------------
+    # Nothing is removed while it is still running, and a run's record is removed last.
+
+    def expired(runs: list[dict], keep: contract.Retention, now: datetime) -> list[dict]:
+        """Which of one pipeline's runs its retention drops."""
+
+        def age(r: dict) -> tuple:  # run ids only order runs to the second
+            return (r["started_at"], r["run_id"])
+
+        settled = [r for r in runs if r["status"] != "running"]
+        good = sorted((r for r in settled if r["status"] == "succeeded"), key=age, reverse=True)
+        if not good:
+            return []  # nothing to protect yet, and failed runs explain why
+        oldest_kept = age(good[min(keep.runs, len(good)) - 1]) if keep.runs else None
+        cutoff = now - timedelta(days=keep.days) if keep.days else None
+        out = []
+        for r in settled:
+            if r is good[0]:
+                continue  # the latest successful run always stays
+            too_many = oldest_kept is not None and age(r) < oldest_kept
+            too_old = cutoff is not None and (r["finished_at"] or r["started_at"]) < cutoff
+            if too_many or too_old:
+                out.append(r)
+        return out
+
+    def apply_retention(org_id: str, pipeline: str) -> list[str]:
+        try:
+            spec = storage.get_pipeline(org_id, pipeline)
+        except ContractError:
+            return []
+        if spec is None or spec.retention is None:
+            return []
+        runs = query.list_runs(settings, org_id, pipeline)
+        gone = expired(runs, spec.retention, datetime.now(UTC))
+        for r in gone:
+            storage.delete_run(org_id, r["dataset"], r["run_id"])
+        return [r["run_id"] for r in gone]
+
+    def delete_run(org_id: str, run_id: str) -> None:
+        run = storage.get_run(org_id, run_id)
+        if run is None:
+            raise HTTPException(404, f"run '{run_id}' not found")
+        if reconcile(run).status == "running":
+            raise HTTPException(409, f"run '{run_id}' is still running")
+        storage.delete_run(org_id, run.dataset, run_id)
+
+    def delete_dataset(org_id: str, dataset: str) -> int:
+        """Remove a dataset: every run that wrote it, its files and its data contract."""
+        runs = [r for r in list_runs(org_id) if r["dataset"] == dataset]
+        has_contract = storage.get_data_contract(org_id, dataset) is not None
+        if not runs and not has_contract:
+            raise HTTPException(404, f"dataset '{dataset}' not found")
+        if any(r["status"] == "running" for r in runs):
+            raise HTTPException(409, f"a run is still writing to '{dataset}'")
+        for r in runs:
+            storage.delete_run(org_id, dataset, r["run_id"])
+        storage.delete_dataset_files(org_id, dataset)
+        if has_contract:
+            storage.delete_data_contract(org_id, dataset)
+        return len(runs)
+
+    def delete_pipeline(org_id: str, name: str) -> None:
+        """Remove a pipeline and stop its reports. Its runs and its dataset are kept."""
+        spec = get_pipeline(org_id, name)
+        if any(r["status"] == "running" for r in list_runs(org_id, name)):
+            raise HTTPException(409, f"pipeline '{name}' has a run in progress")
+        for report in spec.reports:
+            stop_report(org_id, name, report.slug)
+        storage.delete_pipeline(org_id, name)
 
     def contract_view(dataset: str, dc: datacontract.DataContract) -> dict:
         return {
@@ -774,6 +854,18 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
     def api_pipelines(org_id: Org):
         return storage.list_pipelines(org_id)
 
+    @app.delete("/api/pipelines/{name}", status_code=204)
+    def api_delete_pipeline(org_id: Org, name: PipelineName):
+        delete_pipeline(org_id, name)
+
+    @app.delete("/api/runs/{run_id}", status_code=204)
+    def api_delete_run(org_id: Org, run_id: RunId):
+        delete_run(org_id, run_id)
+
+    @app.delete("/api/datasets/{dataset}")
+    def api_delete_dataset(org_id: Org, dataset: DatasetName):
+        return {"dataset": dataset, "runs_deleted": delete_dataset(org_id, dataset)}
+
     @app.get("/api/pipelines/{name}")
     def api_pipeline(org_id: Org, name: PipelineName):
         return get_pipeline(org_id, name)
@@ -951,6 +1043,26 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         trigger(org_id, spec)
         return page(request, "_runs.html", org_id, spec=spec, runs=list_runs(org_id, name))
 
+    def go(path: str) -> Response:
+        """Send an HTMX request to another page."""
+        return Response(status_code=204, headers={"HX-Redirect": path})
+
+    @app.post("/pipelines/{name}/delete")
+    def ui_delete_pipeline(org_id: Org, name: PipelineName):
+        delete_pipeline(org_id, name)
+        return go("/pipelines")
+
+    @app.post("/pipelines/{name}/runs/{run_id}/delete", response_class=HTMLResponse)
+    def ui_delete_run(request: Request, org_id: Org, name: PipelineName, run_id: RunId):
+        spec = get_pipeline(org_id, name)
+        delete_run(org_id, run_id)
+        return page(request, "_runs.html", org_id, spec=spec, runs=list_runs(org_id, name))
+
+    @app.post("/datasets/{dataset}/delete")
+    def ui_delete_dataset(org_id: Org, dataset: DatasetName):
+        delete_dataset(org_id, dataset)
+        return go("/datasets")
+
     @app.get("/datasets", response_class=HTMLResponse)
     def ui_datasets(request: Request, org_id: Org):
         producers: dict[str, list[PipelineSpec]] = {}
@@ -979,7 +1091,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             writer["latest_status"] = latest.get(writer["pipeline"], {}).get("status")
         return page(
             request, "dataset.html", org_id, nav="datasets", dataset=entry, runs=runs[:10],
-            flow=flow,
+            flow=flow, busy=any(r["status"] == "running" for r in runs),
         )  # fmt: skip
 
     @app.get("/datasets/{dataset}/contract", response_class=HTMLResponse)

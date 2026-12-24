@@ -5,6 +5,10 @@
 <div class="row">
   <div><h1>{{ spec.name }}</h1><p class="sub mono">{{ spec.image }}</p></div>
   <div class="actions">
+    {% set busy = runs | selectattr("status", "equalto", "running") | list %}
+    <button class="quiet danger" hx-post="/pipelines/{{ spec.name }}/delete" hx-swap="none"
+            hx-confirm="Delete the pipeline {{ spec.name }}? Its reports are stopped. Its runs and the {{ spec.output_dataset }} dataset are kept."
+            {% if busy %}disabled title="A run is in progress"{% endif %}>Delete</button>
     <a class="button quiet" href="/register?pipeline={{ spec.name }}">Edit YAML</a>
     <button hx-post="/pipelines/{{ spec.name }}/runs" hx-target="#runs" hx-swap="outerHTML"
             hx-disabled-elt="this">Trigger run</button>
@@ -16,6 +20,7 @@
   <div><dt>CPU</dt><dd>{{ spec.cpu }} units</dd></div>
   <div><dt>Memory</dt><dd>{{ spec.memory }} MiB</dd></div>
   <div><dt>Timeout</dt><dd>{{ spec.timeout_seconds }} s</dd></div>
+  {% if spec.retention %}<div><dt>Keeps</dt><dd>{% if spec.retention.runs %}last {{ spec.retention.runs }} successful run{{ "" if spec.retention.runs == 1 else "s" }}{% endif %}{% if spec.retention.runs and spec.retention.days %}, {% endif %}{% if spec.retention.days %}{{ spec.retention.days }} day{{ "" if spec.retention.days == 1 else "s" }}{% endif %}</dd></div>{% endif %}
 </dl>
 
 <h2>Lineage</h2>
