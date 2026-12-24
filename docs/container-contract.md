@@ -52,6 +52,19 @@ reports:                           # optional
     lifetime_seconds: 3000         # 60-3000; the longest one start may run, used or not
 ```
 
+**Let your editor check it.** Put this as the first line of the file, and an editor with
+YAML support (VS Code with the YAML extension, for one) completes the settings and flags
+mistakes as you type:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/hungovercoders/pipeyard/main/schemas/pipeline.schema.json
+```
+
+The schema is generated from the same model pipeyard validates with
+([schemas/pipeline.schema.json](../schemas/pipeline.schema.json)). It cannot express the
+two checks across settings (cpu with memory, unique report names); those are made when you
+register.
+
 Only `name`, `image` and `outputs` are required, and for a report `name`, `image` and
 `dataset`. The sizes and the three time limits default to the values shown.
 

@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, quote
 import httpx
 from fastapi import Body, Depends, FastAPI, HTTPException, Path, Request, WebSocket
 from fastapi.concurrency import run_in_threadpool
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -57,6 +58,7 @@ reports:
 """
 
 FARGATE_REPORT_PORT = 8080
+API_VERSION = "0.1.0"
 USAGE_SAVE_SECONDS = 60  # how often a report's last use is written to S3, at most
 SWEEP_SECONDS = 15  # how often finished runs and idle report apps are looked for
 log = logging.getLogger("pipeyard")
@@ -284,6 +286,32 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
     @app.get("/healthz")
     def healthz():
         return {"ok": True}
+
+    def api_description() -> dict:
+        """OpenAPI description of the JSON API (not the UI or the report proxy)."""
+        routes = [r for r in app.routes if getattr(r, "path", "").startswith("/api/")]
+        doc = get_openapi(
+            title="pipeyard API",
+            version=API_VERSION,
+            description="Send the token as `Authorization: Bearer <token>`. The org always "
+            "comes from the token, never from the address or the body.",
+            routes=routes,
+        )
+        doc["components"].setdefault("securitySchemes", {})["token"] = {
+            "type": "http",
+            "scheme": "bearer",
+        }
+        doc["security"] = [{"token": []}]
+        for path in doc["paths"].values():
+            for operation in path.values():
+                operation["summary"] = operation["summary"].removeprefix("Api ")
+        return doc
+
+    app.state.api_description = api_description
+
+    @app.get("/api/openapi.json", include_in_schema=False)
+    def api_openapi(org_id: Org):
+        return api_description()
 
     # --- operations (shared by API and UI) --------------------------------------------
 
