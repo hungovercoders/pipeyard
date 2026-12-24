@@ -29,6 +29,7 @@
 {% set readers = [] %}{% for r in flow.read_by %}{{ readers.append({"kind": r.kind, "label": r.report if r.kind == "report" else r.pipeline, "href": ("/pipelines/" ~ r.pipeline ~ "/reports/" ~ r.slug) if r.kind == "report" else ("/pipelines/" ~ r.pipeline)}) or "" }}{% endfor %}
 {% set stages = ([inputs] if inputs else []) + [[{"kind": "pipeline", "label": spec.name, "here": true}], [{"kind": "dataset", "label": spec.output_dataset, "href": "/datasets/" ~ spec.output_dataset}], readers] %}
 {% include "_flow.html" %}
+<p class="sub" style="margin-top: 10px"><a href="/lineage">See the whole chain</a></p>
 
 <h2>Reports</h2>
 <div class="card scroll">

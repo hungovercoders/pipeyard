@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Lineage · pipeyard{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block main %}
+<h1>Lineage</h1>
+<p class="sub">Everything in this org, left to right: what each pipeline reads and writes, and which reports read each dataset.</p>
+{% if graph.nodes %}
+<div class="card graph" tabindex="0" role="group" aria-label="Lineage diagram; scrolls sideways if it is wider than the page">
+  <svg width="{{ graph.width }}" height="{{ graph.height }}" viewBox="0 0 {{ graph.width }} {{ graph.height }}" role="img" aria-labelledby="graph-title">
+    <title id="graph-title">Lineage of every pipeline, dataset and report in the org. The same steps are listed in the table below.</title>
+    <defs><marker id="tip" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z"/></marker></defs>
+    {% for e in graph.edges %}<path class="{{ e.status }}" d="{{ e.path }}" marker-end="url(#tip)"/>
+    {% endfor %}
+    {% for n in graph.nodes %}
+    <a href="{{ n.href }}" class="{{ n.kind }}"><title>{{ n.kind }}: {{ n.label }}</title>
+      <rect x="{{ n.x }}" y="{{ n.y }}" width="{{ graph.node_width }}" height="{{ graph.node_height }}"/>
+      <text class="kind" x="{{ n.x + 10 }}" y="{{ n.y + 18 }}">{{ n.kind }}</text>
+      <text x="{{ n.x + 10 }}" y="{{ n.y + 37 }}">{{ n.label | truncate(18, true, "…", 0) }}</text></a>
+    {% endfor %}
+  </svg>
+</div>
+{% set odd = graph.edges | rejectattr("status", "equalto", "declared") | list %}
+{% if odd %}
+<p class="sub" style="margin-top: 12px">Dashed lines are where a pipeline's latest run and its <span class="mono">pipeline.yaml</span> disagree: the YAML was changed after that run. They settle when the pipeline next runs.</p>
+{% endif %}
+
+<h2>Each step</h2>
+<div class="card scroll">
+  <table>
+    <tr><th>From</th><th></th><th>To</th><th></th></tr>
+    {% for e in graph.edges %}
+    {% set a = labels[e.from] %}{% set b = labels[e.to] %}
+    <tr>
+      <td><span class="sub">{{ a.kind }}</span> <a href="{{ a.href }}">{{ a.label }}</a></td>
+      <td aria-hidden="true">&rarr;</td>
+      <td><span class="sub">{{ b.kind }}</span> <a href="{{ b.href }}">{{ b.label }}</a></td>
+      <td class="wrap">{% if e.status == "changed_since_last_run" %}<span class="status running">declared, but the latest run did not do this</span>{% elif e.status == "last_run_only" %}<span class="status running">the latest run did this, but it is no longer declared</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% else %}
+<div class="card empty"><p>Nothing to show yet. Lineage appears once a pipeline is registered.</p>
+  <a class="button" href="/register">Register a pipeline</a></div>
+{% endif %}
+{% endblock %}

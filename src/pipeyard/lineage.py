@@ -172,3 +172,101 @@ class Lineage:
             done = threading.Event()
             threading.Thread(target=lambda: (self._queue.join(), done.set()), daemon=True).start()
             done.wait(timeout)
+
+
+# --- the whole org on one page --------------------------------------------------------------
+
+# Narrow enough that a chain of three pipelines (seven columns) fits a laptop screen.
+NODE_W, NODE_H, GAP_X, GAP_Y, PAD = 142, 50, 32, 14, 6
+
+
+def org_graph(specs: list, recorded: dict[str, dict]) -> dict:
+    """Every pipeline, dataset and report in an org, and what flows between them.
+
+    ``specs`` is what the pipelines declare. ``recorded`` is, for each pipeline that has run,
+    the ``inputs`` and ``outputs`` its latest run's lineage events name. Where the two
+    disagree the YAML has changed since that run, and the edge says which side it is on:
+    ``changed_since_last_run`` (declared, but the latest run did not do it) or
+    ``last_run_only`` (the latest run did it, but it is no longer declared).
+    """
+    nodes: dict[str, dict] = {}
+    edges: dict[tuple[str, str], str] = {}
+
+    def node(kind: str, key: str, label: str, href: str) -> str:
+        nodes.setdefault(f"{kind}:{key}", {"kind": kind, "label": label, "href": href})
+        return f"{kind}:{key}"
+
+    def dataset(name: str) -> str:
+        return node("dataset", name, name, f"/datasets/{name}")
+
+    for spec in specs:
+        pipeline = node("pipeline", spec.name, spec.name, f"/pipelines/{spec.name}")
+        declared = {(dataset(i.dataset), pipeline) for i in spec.inputs}
+        declared.add((pipeline, dataset(spec.output_dataset)))
+        ran = recorded.get(spec.name)
+        seen = set(declared)
+        if ran is not None:
+            seen = {(dataset(i), pipeline) for i in ran["inputs"]}
+            seen |= {(pipeline, dataset(o)) for o in ran["outputs"]}
+        for edge in sorted(declared | seen):
+            edges[edge] = (
+                "declared"
+                if edge in declared and edge in seen
+                else "changed_since_last_run"
+                if edge in declared
+                else "last_run_only"
+            )
+        for report in spec.reports:
+            href = f"/pipelines/{spec.name}/reports/{report.slug}"
+            target = node("report", f"{spec.name}/{report.slug}", report.name, href)
+            edges[(dataset(report.dataset), target)] = "declared"
+    return {
+        "nodes": [{"id": key, **value} for key, value in nodes.items()],
+        "edges": [{"from": a, "to": b, "status": status} for (a, b), status in edges.items()],
+    }
+
+
+def layout(graph: dict) -> dict:
+    """Place a graph left to right: each node one column beyond the furthest thing feeding it."""
+    ids = [n["id"] for n in graph["nodes"]]
+    links = [(e["from"], e["to"]) for e in graph["edges"]]
+    depth = dict.fromkeys(ids, 0)
+    for _ in ids:  # longest path; bounded, so a loop between pipelines cannot run for ever
+        moved = False
+        for a, b in links:
+            if depth[b] <= depth[a] and depth[a] + 1 < len(ids):
+                depth[b], moved = depth[a] + 1, True
+        if not moved:
+            break
+    labels = {n["id"]: n["label"] for n in graph["nodes"]}
+    row: dict[str, float] = {}
+    columns: list[list[str]] = [[] for _ in range(max(depth.values(), default=-1) + 1)]
+    for key in ids:
+        columns[depth[key]].append(key)
+    for column in columns:  # keep each node near what feeds it, so fewer lines cross
+
+        def feeders(key: str) -> float:
+            rows = [row[a] for a, b in links if b == key and a in row]
+            return sum(rows) / len(rows) if rows else 0.0
+
+        column.sort(key=lambda key: (feeders(key), labels[key]))
+        for i, key in enumerate(column):
+            row[key] = i
+    place = {
+        key: (PAD + depth[key] * (NODE_W + GAP_X), PAD + int(row[key]) * (NODE_H + GAP_Y))
+        for key in ids
+    }
+    for n in graph["nodes"]:
+        n["x"], n["y"] = place[n["id"]]
+    for e in graph["edges"]:
+        (x1, y1), (x2, y2) = place[e["from"]], place[e["to"]]
+        x1, y1, y2, bend = x1 + NODE_W, y1 + NODE_H // 2, y2 + NODE_H // 2, GAP_X // 2
+        e["path"] = f"M{x1} {y1} C{x1 + bend} {y1} {x2 - bend} {y2} {x2 - 6} {y2}"
+    tallest = max((len(c) for c in columns), default=0)
+    return {
+        **graph,
+        "width": 2 * PAD + len(columns) * (NODE_W + GAP_X) - (GAP_X if columns else 0),
+        "height": 2 * PAD + tallest * (NODE_H + GAP_Y) - (GAP_Y if tallest else 0),
+        "node_width": NODE_W,
+        "node_height": NODE_H,
+    }
