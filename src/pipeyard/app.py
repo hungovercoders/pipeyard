@@ -74,6 +74,8 @@ FARGATE_REPORT_PORT = 8080
 API_VERSION = "0.1.0"
 HISTORY_SHOWN = 20  # saved copies of a contract listed
 RECHECK_RUNS = 50  # runs checked by one recheck, newest first
+RUNS_SHOWN = 25  # runs on one page of a pipeline's runs table
+RUNS_LISTED, RUNS_LISTED_MOST = 100, 1000  # runs in one API answer: by default, and at most
 SCHEDULE_LATE = timedelta(hours=1)  # how long after its time a scheduled run may still start
 LOG_LINES = 500  # of a run's output, kept with it
 USAGE_SAVE_SECONDS = 60  # how often a report's last use is written to S3, at most
@@ -446,7 +448,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
                 return datacontract.check_all(dc, dataset, out)
             others = tuple(
                 r["run_id"]
-                for r in query.list_runs(settings, org_id)
+                for r in storage.list_runs(org_id)
                 if r["dataset"] == dataset and r["status"] == "succeeded" and r["run_id"] != run_id
             )
             with query.RunOutput(settings, org_id, dataset, run_id, also=others) as whole:
@@ -738,7 +740,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             return []
         if spec is None or spec.retention is None:
             return []
-        runs = query.list_runs(settings, org_id, pipeline)
+        runs = storage.list_runs(org_id, pipeline)
         gone = expired(runs, spec.retention, datetime.now(UTC))
         for r in gone:
             storage.delete_run(org_id, r["dataset"], r["run_id"])
@@ -859,7 +861,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
     app.state.settle_runs = settle_runs
 
     def list_runs(org_id: str, pipeline: str | None = None) -> list[dict]:
-        runs = query.list_runs(settings, org_id, pipeline)
+        runs = storage.list_runs(org_id, pipeline)
         for i, r in enumerate(runs):
             if r["status"] == "running":
                 record = storage.get_run(org_id, r["run_id"])
@@ -867,6 +869,29 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
                     settled = reconcile(record).model_dump()
                     runs[i] = {k: settled[k] for k in r}
         return runs
+
+    def runs_after(runs: list[dict], before: str | None) -> list[dict]:
+        """The runs older than the one named, which is how a list is paged through."""
+        if before is None:
+            return runs
+        at = next((i for i, r in enumerate(runs) if r["run_id"] == before), None)
+        if at is None:
+            raise HTTPException(404, f"run '{before}' not found")
+        return runs[at + 1 :]
+
+    def runs_page(request: Request, org_id: str, spec, before: str | None = None, **more):
+        """What the runs table needs: one page of the pipeline's runs, and where the next is."""
+        runs = runs_after(list_runs(org_id, spec.name), before)
+        return page(
+            request,
+            more.pop("template", "_runs.html"),
+            org_id,
+            spec=spec,
+            runs=runs[:RUNS_SHOWN],
+            before=before,
+            older=runs[RUNS_SHOWN - 1]["run_id"] if len(runs) > RUNS_SHOWN else None,
+            **more,
+        )
 
     def container_env(org_id: str, *, read_only: bool = False) -> dict[str, str]:
         """What every container gets: its org and S3 credentials scoped to that org."""
@@ -1282,9 +1307,19 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return trigger(org_id, get_pipeline(org_id, name))
 
     @app.get("/api/pipelines/{name}/runs")
-    def api_pipeline_runs(org_id: Org, name: PipelineName):
+    def api_pipeline_runs(
+        org_id: Org,
+        name: PipelineName,
+        limit: Annotated[int, Query(ge=1, le=RUNS_LISTED_MOST)] = RUNS_LISTED,
+        before: Annotated[str | None, Query(pattern=contract.RUN_ID_RE.pattern)] = None,
+    ):
+        """The pipeline's runs, newest first, ``limit`` at a time.
+
+        For the next page, pass the last run's id as ``before``. Fewer runs than ``limit``
+        means there are no more.
+        """
         get_pipeline(org_id, name)
-        return list_runs(org_id, name)
+        return runs_after(list_runs(org_id, name), before)[:limit]
 
     @app.get("/api/runs/{run_id}")
     def api_run(org_id: Org, run_id: RunId):
@@ -1482,30 +1517,33 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
     @app.get("/pipelines/{name}", response_class=HTMLResponse)
     def ui_pipeline(request: Request, org_id: Org, name: PipelineName):
         spec = get_pipeline(org_id, name)
-        return page(
+        return runs_page(
             request,
-            "pipeline.html",
             org_id,
+            spec,
+            template="pipeline.html",
             nav="pipelines",
-            spec=spec,
             next_run=contract.cron_next(spec.schedule, datetime.now(UTC))
             if spec.schedule
             else None,
-            runs=list_runs(org_id, name),
             reports=[report_view(spec, r, report_app(org_id, name, r.slug)) for r in spec.reports],
             flow=dataset_lineage(org_id, spec.output_dataset, storage.list_pipelines(org_id)),
         )
 
     @app.get("/pipelines/{name}/runs", response_class=HTMLResponse)
-    def ui_runs(request: Request, org_id: Org, name: PipelineName):
-        spec = get_pipeline(org_id, name)
-        return page(request, "_runs.html", org_id, spec=spec, runs=list_runs(org_id, name))
+    def ui_runs(
+        request: Request,
+        org_id: Org,
+        name: PipelineName,
+        before: Annotated[str | None, Query(pattern=contract.RUN_ID_RE.pattern)] = None,
+    ):
+        return runs_page(request, org_id, get_pipeline(org_id, name), before)
 
     @app.post("/pipelines/{name}/runs", response_class=HTMLResponse)
     def ui_trigger(request: Request, org_id: Editor, name: PipelineName):
         spec = get_pipeline(org_id, name)
         trigger(org_id, spec)
-        return page(request, "_runs.html", org_id, spec=spec, runs=list_runs(org_id, name))
+        return runs_page(request, org_id, spec)
 
     def go(path: str) -> Response:
         """Send an HTMX request to another page."""
@@ -1517,10 +1555,19 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return go("/pipelines")
 
     @app.post("/pipelines/{name}/runs/{run_id}/delete", response_class=HTMLResponse)
-    def ui_delete_run(request: Request, org_id: Editor, name: PipelineName, run_id: RunId):
+    def ui_delete_run(
+        request: Request,
+        org_id: Editor,
+        name: PipelineName,
+        run_id: RunId,
+        before: Annotated[str | None, Query(pattern=contract.RUN_ID_RE.pattern)] = None,
+    ):
         spec = get_pipeline(org_id, name)
         delete_run(org_id, run_id)
-        return page(request, "_runs.html", org_id, spec=spec, runs=list_runs(org_id, name))
+        try:
+            return runs_page(request, org_id, spec, before)  # stay on the page it was on
+        except HTTPException:
+            return runs_page(request, org_id, spec)  # the run that page began after has gone
 
     @app.post("/datasets/{dataset}/delete")
     def ui_delete_dataset(org_id: Editor, dataset: DatasetName):

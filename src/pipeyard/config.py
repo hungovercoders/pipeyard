@@ -71,6 +71,11 @@ class Settings:
     oidc_client_secret: str = field(default_factory=lambda: _env("PIPEYARD_OIDC_CLIENT_SECRET"))
     # The ID token claim that says which org the person belongs to.
     oidc_org_claim: str = field(default_factory=lambda: _env("PIPEYARD_OIDC_ORG_CLAIM", "org_id"))
+    # Run records are kept in memory and S3 is asked only for new ones. This often, every
+    # key is listed again, to notice what another process changed or deleted.
+    run_relist_seconds: float = field(
+        default_factory=lambda: float(_env("PIPEYARD_RUN_RELIST_SECONDS", "60"))
+    )
     # Deploying from GitHub Actions with no stored secret: which repositories may deploy,
     # as JSON: {"owner/repo": {"org": "acme", "pipelines": ["orders-*"], "ref": "refs/heads/main"}}.
     # ``pipelines`` (name patterns) and ``ref`` are optional. See docs/deploy-from-github.md.

@@ -1,8 +1,11 @@
 """S3 access for the control plane. Keys come from contract.py, so every call is org-scoped."""
 
 import json
+import logging
+import threading
 import time
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import boto3
@@ -66,10 +69,36 @@ def org_credentials(
     return creds
 
 
+log = logging.getLogger("pipeyard.storage")
+
+
+def _listed(run: contract.RunRecord) -> dict:
+    return run.model_dump(include=set(RUN_FIELDS))
+
+
+# What a run looks like in a list: its record without the parts only the runner needs.
+RUN_FIELDS = (
+    "run_id", "pipeline", "dataset", "status", "started_at", "finished_at", "row_count",
+    "error", "warnings", "image", "image_digest", "contract_version", "scheduled_for",
+)  # fmt: skip
+
+
+@dataclass
+class _RunIndex:
+    """One org's run records, held in memory so a page does not read every one from S3."""
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    runs: dict[str, dict] = field(default_factory=dict)  # run id -> what a list shows
+    etags: dict[str, str | None] = field(default_factory=dict)  # as S3 last listed them
+    listed_all_at: float | None = None  # when every key was last listed (monotonic)
+    ordered: list[dict] | None = None  # newest first; dropped whenever runs changes
+
+
 class Storage:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.bucket = settings.bucket
+        self._runs: dict[str, _RunIndex] = {}
         self._org_clients: dict[str, tuple[Credentials, object]] = {}
         # Local: one client for the emulator. AWS: no client of our own, only per-org ones (_s3).
         self.s3 = None
@@ -195,6 +224,87 @@ class Storage:
             run.model_dump_json(),
             "application/json",
         )
+        index = self._runs.get(run.org_id)
+        if index is not None:  # our own change shows at once, without asking S3
+            with index.lock:
+                index.runs[run.run_id] = _listed(run)
+                index.etags[run.run_id] = None  # unknown: read again when next listed
+                index.ordered = None
+
+    def list_runs(self, org_id: str, pipeline: str | None = None) -> list[dict]:
+        """The org's runs, newest first, optionally one pipeline's.
+
+        The records are kept in memory. A call lists only the keys from the newest known
+        run onwards (run ids sort by start time), and reads the records that are new or
+        changed. So the cost does not grow with the number of runs, except the first time
+        and once every ``run_relist_seconds``, when every key is listed to notice records
+        another process changed or deleted. What this process writes or deletes itself
+        shows immediately.
+        """
+        index = self._runs.setdefault(org_id, _RunIndex())
+        with index.lock:
+            self._refresh(org_id, index)
+            if index.ordered is None:
+                # By start time; the id only breaks ties (it orders to the second, no finer).
+                index.ordered = sorted(
+                    index.runs.values(), key=lambda r: (r["started_at"], r["run_id"]), reverse=True
+                )
+            runs = index.ordered
+        if pipeline is None:
+            return list(runs)
+        return [r for r in runs if r["pipeline"] == pipeline]
+
+    def _refresh(self, org_id: str, index: _RunIndex) -> None:
+        prefix = contract.runs_prefix(org_id)
+        now = time.monotonic()
+        everything = (
+            index.listed_all_at is None
+            or now - index.listed_all_at >= self.settings.run_relist_seconds
+            or not index.runs
+        )
+        request = {"Bucket": self.bucket, "Prefix": prefix}
+        if not everything:
+            # From the newest run's second onwards. Later runs sort after it; the few from
+            # that same second are listed again, which costs nothing.
+            request["StartAfter"] = prefix + max(index.runs)[:17]
+        s3 = self._s3(org_id)
+        found: dict[str, str] = {}
+        for page in s3.get_paginator("list_objects_v2").paginate(**request):
+            for obj in page.get("Contents", []):
+                name = obj["Key"][len(prefix) :]
+                if name.endswith(".json") and "/" not in name:
+                    found[name[: -len(".json")]] = obj["ETag"]
+        changed = [run_id for run_id, etag in found.items() if index.etags.get(run_id) != etag]
+
+        def read(run_id: str) -> dict | None:
+            try:
+                text = self._get(org_id, contract.run_key(org_id, run_id))
+                return (
+                    None if text is None else _listed(contract.RunRecord.model_validate_json(text))
+                )
+            except ValueError:  # not a run record: leave it out rather than break every page
+                log.warning("org %s: the record of run %s cannot be read", org_id, run_id)
+                return None
+
+        if len(changed) > 8:
+            with ThreadPoolExecutor(max_workers=16) as pool:
+                records = list(pool.map(read, changed))
+        else:
+            records = [read(run_id) for run_id in changed]
+        for run_id, record in zip(changed, records, strict=True):
+            index.etags[run_id] = found[run_id]
+            if record is None:
+                index.runs.pop(run_id, None)
+            else:
+                index.runs[run_id] = record
+        gone = [run_id for run_id in index.runs if run_id not in found] if everything else []
+        for run_id in gone:
+            del index.runs[run_id]
+            index.etags.pop(run_id, None)
+        if everything:
+            index.listed_all_at = now
+        if changed or gone:
+            index.ordered = None
 
     def get_run(self, org_id: str, run_id: str) -> contract.RunRecord | None:
         text = self._get(org_id, contract.run_key(org_id, run_id))
@@ -242,6 +352,12 @@ class Storage:
         s3 = self._s3(org_id)
         s3.delete_object(Bucket=self.bucket, Key=contract.run_log_key(org_id, run_id))
         s3.delete_object(Bucket=self.bucket, Key=contract.run_key(org_id, run_id))
+        index = self._runs.get(org_id)
+        if index is not None:
+            with index.lock:
+                index.runs.pop(run_id, None)
+                index.etags.pop(run_id, None)
+                index.ordered = None
 
     # What a run's container printed, kept when the run is settled (the container is then
     # removed, and CloudWatch is not somewhere an org's people can look).

@@ -314,6 +314,7 @@
       },
       "get": {
         "summary": "Pipeline Runs",
+        "description": "The pipeline's runs, newest first, ``limit`` at a time.\n\nFor the next page, pass the last run's id as ``before``. Fewer runs than ``limit``\nmeans there are no more.",
         "operationId": "api_pipeline_runs_api_pipelines__name__runs_get",
         "parameters": [
           {
@@ -324,6 +325,35 @@
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]{0,62}$",
               "title": "Name"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{8}t[0-9]{6}z-[0-9a-f]{8}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
             }
           }
         ],

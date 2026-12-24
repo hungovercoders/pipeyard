@@ -70,6 +70,7 @@
     .facts { display: flex; flex-wrap: wrap; gap: 6px 28px; padding: 14px; font-size: 14px; }
     .facts dt { color: var(--muted); font-size: 12.5px; } .facts dd { margin: 0; }
     .empty { padding: 28px 14px; color: var(--muted); text-align: center; }
+    .pager { display: flex; gap: 18px; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--border); }
     .note { padding: 12px 14px; border-left: 3px solid var(--run); margin-bottom: 16px; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip { border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px; font-size: 12.5px; }
@@ -82,6 +83,7 @@
     .insecure { background: var(--bad); color: #fff; padding: 9px 16px; text-align: center; font-size: 14px; }
     a.logs { font-size: 12.5px; margin-right: 10px; }
     button.link { background: none; border: 0; padding: 0; font-size: 12.5px; font-weight: 400; }
+    .pager button.link, .empty button.link { color: var(--accent); text-decoration: underline; }
     .err.warn { color: var(--run); }
     .flow { display: flex; align-items: center; gap: 14px; padding: 16px 14px; overflow-x: auto; }
     .flow .stage { display: flex; flex-direction: column; gap: 8px; }

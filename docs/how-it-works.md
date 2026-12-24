@@ -80,8 +80,39 @@ orgs/{org_id}/lineage/{run_id}/1-start.json, 2-complete.json or 2-fail.json
 Each run writes into its own `run={run_id}/` folder, so runs never overwrite each other. A
 dataset is simply every finished run's folder read together.
 
-The lists you see in the UI are DuckDB `read_json` queries over these prefixes. pipeyard never deletes or compacts anything in v0, so old runs
-stay until you remove them.
+Old runs stay until you delete them, or until a pipeline's `retention` does.
+
+### Long lists
+
+A pipeline that runs every hour has about 9,000 run records after a year, each a small
+object in S3. Reading them all for every page would get slower with every run, so
+pipeyard keeps the records in memory:
+
+- The first time an org's runs are needed after pipeyard starts, every record is read.
+- After that, a list asks S3 only for keys newer than the newest run it knows (run ids
+  sort by start time) and reads just those. The cost no longer depends on how many runs
+  there are.
+- What pipeyard itself changes or deletes shows at once. Once a minute
+  (`PIPEYARD_RUN_RELIST_SECONDS`) every key is listed again, to notice records changed
+  by anything else, such as a second copy of pipeyard.
+
+S3 is still the only place anything is stored. The memory is a copy, rebuilt on start.
+
+The runs table shows 25 runs with **Older runs** below it, and the API returns 100 at a
+time (see [the API](#the-api)).
+
+| | Before | Now |
+|---|---|---|
+| 900 runs, on the local AWS Emulator | 0.7 s for every list | 1.3 s once, then under 10 ms |
+| 50,000 runs, S3 requests for a list | 50,000 reads | 1 list request, 0 reads |
+| 50,000 runs, pipeyard's own time for a list | not measured | 7 ms (1.3 s the first time) |
+
+The 50,000 figures count requests and pipeyard's own work, with S3 stood in for by a
+test double: the AWS Emulator keeps at most 1,000 objects, and this has not been timed
+against real S3. There, the first list after a start reads 50,000 small objects,
+sixteen at a time, which will take minutes rather than seconds, and the first person to
+open a page for that org after a restart waits for it. Deleting old runs, or setting
+`retention` on a pipeline, is what keeps that first read short.
 
 ## A report
 
@@ -167,7 +198,7 @@ Everything the UI does is available as JSON. Send `Authorization: Bearer <token>
 | `GET /api/pipelines/{name}` | One pipeline |
 | `DELETE /api/pipelines/{name}` | Remove a pipeline and stop its reports. Its runs and dataset stay. 409 while a run is in progress. |
 | `POST /api/pipelines/{name}/runs` | Trigger a run. Returns the run record. |
-| `GET /api/pipelines/{name}/runs` | A pipeline's runs, newest first |
+| `GET /api/pipelines/{name}/runs` | A pipeline's runs, newest first, 100 at a time. `?limit=` changes that (up to 1000). For the next page pass the last run's id as `?before=`; fewer runs than the limit means there are no more. |
 | `GET /api/runs/{run_id}` | One run. Poll this until `status` is no longer `running`. |
 | `GET /api/runs/{run_id}/lineage` | The [OpenLineage](lineage.md) events recorded for a run or a report start |
 | `GET /api/datasets/{dataset}/lineage` | What writes a dataset and what reads it |
