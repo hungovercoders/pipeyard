@@ -305,7 +305,7 @@ class PipeyardStack(Stack):
         )
         control_role.add_to_principal_policy(
             iam.PolicyStatement(
-                actions=["ecs:RunTask", "ecs:DescribeTasks", "ecs:StopTask"],
+                actions=["ecs:RunTask", "ecs:DescribeTasks", "ecs:StopTask", "ecs:ListTasks"],
                 resources=["*"],
                 conditions={"ArnEquals": {"ecs:cluster": cluster.cluster_arn}},
             )

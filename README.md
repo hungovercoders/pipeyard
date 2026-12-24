@@ -179,8 +179,8 @@ A few choices keep it small:
 
 - **S3 is the only storage.** Pipelines are YAML objects, run records are JSON objects, data
   is Parquet. The lists in the UI are DuckDB queries over a prefix.
-- **Almost no background work.** A run's outcome is settled the next time anyone looks at
-  it. The one thing that runs on a clock is a small sweep that stops idle reports.
+- **Almost no background work.** One small sweep, every 15 seconds, settles runs whose
+  container has stopped and stops idle reports. There is no queue and no worker process.
 - **One process.** The API and the UI are the same FastAPI app. The UI is server-rendered
   HTML with HTMX, so there is no front-end build.
 - **Multi-tenant-ready.** v0 serves one org, but `org_id` is part of every S3 key, token,

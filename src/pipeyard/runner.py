@@ -60,6 +60,12 @@ class Runner(Protocol):
     def stop(self, handle: str) -> None:
         """Stop a container now. Harmless if it has already gone."""
 
+    def known(self) -> list[tuple[str, str]]:
+        """``(org_id, run_id)`` of every container the runner still knows, running or stopped.
+
+        This is how runs are found to settle with nobody watching, and after a restart.
+        """
+
 
 class DockerRunner:
     """Local mode: ``docker run`` in the AWS Emulator's network namespace."""
@@ -172,6 +178,20 @@ class DockerRunner:
 
     def stop(self, handle: str) -> None:
         self.cleanup(handle)
+
+    def known(self) -> list[tuple[str, str]]:
+        proc = subprocess.run(
+            [
+                "docker", "ps", "--all", "--filter", "label=pipeyard.run_id",
+                "--format", '{{.Label "pipeyard.org_id"}} {{.Label "pipeyard.run_id"}}',
+            ],
+            capture_output=True,
+            text=True,
+        )  # fmt: skip
+        if proc.returncode != 0:
+            raise RuntimeError(f"docker ps failed: {proc.stderr.strip()}")
+        pairs = (line.split() for line in proc.stdout.splitlines())
+        return [(p[0], p[1]) for p in pairs if len(p) == 2]
 
 
 def _docker_time(value: str) -> datetime | None:
@@ -290,6 +310,22 @@ class FargateRunner:
             )
         except self.ecs.exceptions.ClientError:
             pass  # already gone
+
+    def known(self) -> list[tuple[str, str]]:
+        cluster, out = self.settings.ecs_cluster, []
+        for status in ("RUNNING", "STOPPED"):  # stopped tasks stay listed for about an hour
+            for page in self.ecs.get_paginator("list_tasks").paginate(
+                cluster=cluster, desiredStatus=status
+            ):
+                arns = page["taskArns"]
+                if not arns:
+                    continue
+                tasks = self.ecs.describe_tasks(cluster=cluster, tasks=arns, include=["TAGS"])
+                for task in tasks["tasks"]:
+                    tags = {t["key"]: t["value"] for t in task.get("tags", [])}
+                    if "org_id" in tags and "run_id" in tags:
+                        out.append((tags["org_id"], tags["run_id"]))
+        return out
 
 
 def make_runner(settings: Settings) -> Runner:

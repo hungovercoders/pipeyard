@@ -121,11 +121,13 @@ your org's prefix and expire after an hour, but anyone in the account who can de
 tasks can read them while they are valid. This is also why `timeout_seconds` is capped at
 3000. The alternative is one IAM role per org, passed as the task's own role.
 
-**Runs are settled when someone looks.** ECS forgets a stopped task after about an hour.
-If nobody has looked at a run by then, pipeyard decides its outcome from its output alone:
-a valid manifest plus Parquet means success. In the rare case that a container wrote a
-complete, valid manifest and *then* exited non-zero, that run would be recorded as
-succeeded. A background poller would close the gap.
+**A run that ends while pipeyard is down for over an hour is judged by its output.**
+pipeyard settles a run within about 15 seconds of its task stopping, and after a restart it
+finds the runs it missed by listing the cluster's tasks. But ECS forgets a stopped task
+after about an hour. If pipeyard was down for that whole time, the exit code is gone, and
+pipeyard decides from the output alone: a valid manifest plus Parquet means success. So a
+container that wrote a complete, valid manifest and *then* exited non-zero would, in that
+one case, be recorded as succeeded.
 
 **Reports scale to zero, with two rough edges.** A report is a Fargate task that exists
 only while it is in use: pipeyard stops it after `idle_timeout_seconds` (5 minutes by

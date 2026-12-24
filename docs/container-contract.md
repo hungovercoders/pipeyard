@@ -133,7 +133,7 @@ record's `error` says which check failed:
 | Non-zero exit | `container exited with code N` plus the last log lines (local) or the ECS stop reason (AWS) |
 | Ran past `timeout_seconds` | `timed out after Ns` |
 | Killed for using more than `memory` (local) | `container exited with code 137`, `out of memory` |
-| The runner no longer knows the container (for example ECS forgets stopped tasks after about an hour) | Decided from the output alone: succeeded if a valid manifest and Parquet exist, otherwise `task no longer exists but wrote no _manifest.json` |
+| The runner no longer knows the container. This needs pipeyard to have been down for about an hour after the run ended, since ECS forgets stopped tasks after that long | Decided from the output alone: succeeded if a valid manifest and Parquet exist, otherwise `task no longer exists but wrote no _manifest.json` |
 | Exit 0, no manifest | `container exited 0 but wrote no _manifest.json` |
 | Exit 0, no Parquet | `container exited 0 but wrote no .parquet files` |
 | Manifest invalid or for another run | the validation message |

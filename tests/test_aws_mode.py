@@ -522,6 +522,19 @@ def test_stack_sign_in_with_your_own_provider_creates_no_user_pool():
         _stack(oidc_issuer="https://idp.example.com")
 
 
+def test_stack_lets_the_control_plane_list_tasks_in_its_own_cluster_only(template):
+    """Listing tasks is how runs are found to settle in the background."""
+    statements = [
+        st
+        for policy in _resources(template, "AWS::IAM::Policy")
+        for st in policy["PolicyDocument"]["Statement"]
+        if "ecs:ListTasks" in st["Action"]
+    ]
+    assert len(statements) == 1
+    assert "ArnEquals" in statements[0]["Condition"]
+    assert "ecs:cluster" in statements[0]["Condition"]["ArnEquals"]
+
+
 def test_stack_shape(template):
     types = [r["Type"] for r in template["Resources"].values()]
     assert "AWS::EC2::NatGateway" not in types  # the documented v0 tradeoff

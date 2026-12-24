@@ -1,6 +1,7 @@
 """Regressions for failure modes found in review: each test reproduces one of them."""
 
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -60,30 +61,34 @@ def test_datasets_and_reports_settle_runs_nobody_looked_at(client, example_yaml)
     assert client.get("/api/datasets").json()[0]["row_count"] == 30
 
 
-def test_concurrent_reconciles_agree(client, runner, example_yaml):
-    """Two readers settling the same run must not turn a success into a failure."""
+def test_concurrent_reconciles_agree(client, runner, app, org, example_yaml):
+    """Readers and the background sweep reaching the same run together: one settles it, the
+    others wait and get the saved result. It is polled, saved and announced once."""
     register(client, example_yaml)
     run_id = client.post(f"{P}/runs").json()["run_id"]
-    barrier = threading.Barrier(2)
-    real_poll = runner.poll
+    real_poll, polls = runner.poll, []
 
-    def poll_together(handle):
-        state = real_poll(handle)
-        barrier.wait(timeout=5)  # both requests have polled before either saves
-        return state
+    def slow_poll(handle):
+        polls.append(handle)
+        time.sleep(0.5)  # long enough for the others to arrive mid-settle
+        return real_poll(handle)
 
-    runner.poll = poll_together
+    runner.poll = slow_poll
     results = []
     threads = [
         threading.Thread(target=lambda: results.append(client.get(f"/api/runs/{run_id}").json()))
         for _ in range(2)
     ]
+    threads.append(threading.Thread(target=app.state.settle_runs))
     for t in threads:
         t.start()
     for t in threads:
         t.join()
     runner.poll = real_poll
     assert [r["status"] for r in results] == ["succeeded", "succeeded"]
+    assert polls == [run_id] and runner.cleaned == [run_id]
+    events = app.state.storage.list_lineage_events(org, run_id)
+    assert [e["eventType"] for e in events] == ["START", "COMPLETE"]
     assert client.get(f"/api/runs/{run_id}").json()["status"] == "succeeded"
 
 
