@@ -4,6 +4,7 @@ The control plane never waits on a container: ``start`` returns a handle that is
 the run (or report app) record, and ``poll`` is called when someone next reads it.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -19,6 +20,7 @@ from .config import Settings
 
 TIMEOUT_EXIT_CODE = 124
 TIMEOUT_LABEL = "pipeyard.timeout_seconds"
+FINGERPRINT_TAG = "pipeyard_definition"  # on a task definition: what it was registered from
 
 
 @dataclass(frozen=True)
@@ -211,8 +213,9 @@ class FargateRunner:
 
     The stack owns a template task definition (read-only root filesystem, /tmp scratch
     volume, logging, timeout sidecar). Images cannot be overridden at RunTask time, so each
-    run registers a revision of ``pipeyard-{org}-{pipeline}`` copied from the template with
-    the pipeline's image, cpu and memory.
+    job has a task definition ``pipeyard-{org}-{pipeline}`` copied from the template with
+    its image, cpu and memory. A new revision is registered only when one of those, or the
+    template, has changed.
     """
 
     def __init__(self, settings: Settings, ecs=None):
@@ -233,7 +236,8 @@ class FargateRunner:
             self.settings.report_security_group if job.port else self.settings.run_security_group
         )
         tags = [{"key": "org_id", "value": org_id}, {"key": "pipeline", "value": job.name}]
-        task_def = self.ecs.register_task_definition(
+        task_def = self._task_definition(
+            tags,
             family=f"pipeyard-{org_id}-{job.name}"[:255],
             containerDefinitions=containers,
             cpu=str(job.cpu),
@@ -243,8 +247,7 @@ class FargateRunner:
             executionRoleArn=template["executionRoleArn"],
             volumes=template.get("volumes", []),
             runtimePlatform=template.get("runtimePlatform", {"operatingSystemFamily": "LINUX"}),
-            tags=tags,
-        )["taskDefinition"]["taskDefinitionArn"]
+        )
         result = self.ecs.run_task(
             cluster=self.settings.ecs_cluster,
             taskDefinition=task_def,
@@ -276,6 +279,30 @@ class FargateRunner:
             reasons = "; ".join(f["reason"] for f in result.get("failures", [])) or "unknown"
             raise RuntimeError(f"ECS did not start the task: {reasons}")
         return result["tasks"][0]["taskArn"]
+
+    def _task_definition(self, tags: list[dict], **definition) -> str:
+        """The task definition for this job, registered only if it is new or has changed.
+
+        A revision carries a fingerprint of what it was registered from. If the family's
+        latest revision has the same one, it is used again: nothing about the pipeline,
+        the report or the stack's template has changed since.
+        """
+        text = json.dumps(definition, sort_keys=True, default=str)
+        fingerprint = hashlib.sha256(text.encode()).hexdigest()[:32]
+        try:
+            latest = self.ecs.describe_task_definition(
+                taskDefinition=definition["family"], include=["TAGS"]
+            )
+        except self.ecs.exceptions.ClientError:
+            latest = None  # the first run of this job
+        if latest and latest["taskDefinition"].get("status", "ACTIVE") == "ACTIVE":
+            recorded = {t["key"]: t["value"] for t in latest.get("tags", [])}
+            if recorded.get(FINGERPRINT_TAG) == fingerprint:
+                return latest["taskDefinition"]["taskDefinitionArn"]
+        registered = self.ecs.register_task_definition(
+            **definition, tags=[*tags, {"key": FINGERPRINT_TAG, "value": fingerprint}]
+        )
+        return registered["taskDefinition"]["taskDefinitionArn"]
 
     def poll(self, handle: str) -> RunState:
         result = self.ecs.describe_tasks(cluster=self.settings.ecs_cluster, tasks=[handle])
