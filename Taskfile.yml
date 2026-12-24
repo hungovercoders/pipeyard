@@ -45,6 +45,11 @@ tasks:
     deps: [build-example]
     cmds: [uv run python scripts/demo.py]
 
+  schemas:
+    desc: Regenerate schemas/ (the pipeline.yaml JSON Schema and the API's OpenAPI description)
+    deps: [emulator]
+    cmds: [uv run python scripts/schemas.py]
+
   lint:
     desc: Ruff lint and format check
     cmds:

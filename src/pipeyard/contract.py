@@ -51,7 +51,10 @@ class _Strict(BaseModel):
 
 
 class DatasetRef(_Strict):
-    dataset: str = Field(pattern=DATASET_NAME)
+    dataset: str = Field(
+        pattern=DATASET_NAME,
+        description="A dataset name: lowercase letters, digits and underscores.",
+    )
 
 
 def _size_problem(cpu: int, memory: int) -> str | None:
@@ -82,16 +85,32 @@ DUPLICATE_REPORTS = "report names must be unique"
 class Report(_Strict):
     """A report is a web app in a container. pipeyard starts it on demand and proxies to it."""
 
-    name: str = Field(min_length=1, max_length=80)
-    image: str = Field(pattern=IMAGE, max_length=255)
-    dataset: str = Field(pattern=DATASET_NAME)
-    cpu: int = 256
-    memory: int = 512
-    # The app is stopped after this long with no requests and no open WebSocket.
-    idle_timeout_seconds: int = Field(default=300, ge=60, le=3000)
-    # Hard limit on one start, in use or not. Capped like run timeouts: its credentials last
-    # an hour.
-    lifetime_seconds: int = Field(default=3000, ge=60, le=3000)
+    name: str = Field(
+        min_length=1,
+        max_length=80,
+        description="Shown in the UI. Its lower-case-with-dashes form is the URL slug.",
+    )
+    image: str = Field(
+        pattern=IMAGE, max_length=255, description="The image of a web app that serves the report."
+    )
+    dataset: str = Field(pattern=DATASET_NAME, description="The dataset the report reads.")
+    cpu: int = Field(default=256, description="Fargate CPU units: 256, 512, 1024, 2048 or 4096.")
+    memory: int = Field(
+        default=512, description="Memory in MiB. Must be a valid Fargate size for the cpu."
+    )
+    idle_timeout_seconds: int = Field(
+        default=300,
+        ge=60,
+        le=3000,
+        description="The app is stopped after this long with no request and no open WebSocket.",
+    )
+    # Capped like run timeouts: its credentials last an hour.
+    lifetime_seconds: int = Field(
+        default=3000,
+        ge=60,
+        le=3000,
+        description="The longest one start may run, in use or not.",
+    )
 
     @property
     def slug(self) -> str:
@@ -113,8 +132,12 @@ class Report(_Strict):
 class Retention(_Strict):
     """What to keep of a pipeline's runs. The latest successful run is always kept."""
 
-    runs: int | None = Field(default=None, ge=1)  # keep this many successful runs
-    days: int | None = Field(default=None, ge=1)  # drop runs that finished longer ago
+    runs: int | None = Field(
+        default=None, ge=1, description="Keep this many of the newest successful runs."
+    )
+    days: int | None = Field(
+        default=None, ge=1, description="Drop runs that finished more than this many days ago."
+    )
 
     @model_validator(mode="after")
     def _check(self) -> "Retention":
@@ -124,16 +147,31 @@ class Retention(_Strict):
 
 
 class PipelineSpec(_Strict):
-    name: str = Field(pattern=PIPELINE_NAME)
-    image: str = Field(pattern=IMAGE, max_length=255)
-    cpu: int = 256
-    memory: int = 512
+    name: str = Field(
+        pattern=PIPELINE_NAME,
+        description="The pipeline's name: lowercase letters, digits and dashes.",
+    )
+    image: str = Field(pattern=IMAGE, max_length=255, description="The container image to run.")
+    cpu: int = Field(default=256, description="Fargate CPU units: 256, 512, 1024, 2048 or 4096.")
+    memory: int = Field(
+        default=512, description="Memory in MiB. Must be a valid Fargate size for the cpu."
+    )
     # Run credentials last 3600s from the trigger; leave room for the task to start.
-    timeout_seconds: int = Field(default=600, ge=1, le=3000)
-    inputs: list[DatasetRef] = Field(default_factory=list, max_length=1)
-    outputs: list[DatasetRef] = Field(min_length=1, max_length=1)
-    reports: list[Report] = Field(default_factory=list)
-    retention: Retention | None = None
+    timeout_seconds: int = Field(
+        default=600, ge=1, le=3000, description="The run is stopped after this many seconds."
+    )
+    inputs: list[DatasetRef] = Field(
+        default_factory=list, max_length=1, description="The dataset the run reads, if any."
+    )
+    outputs: list[DatasetRef] = Field(
+        min_length=1, max_length=1, description="The dataset the run writes. Exactly one."
+    )
+    reports: list[Report] = Field(
+        default_factory=list, description="Web apps in containers that show the dataset."
+    )
+    retention: Retention | None = Field(
+        default=None, description="Which runs to keep. Without it, every run is kept."
+    )
 
     @model_validator(mode="after")
     def _check(self) -> "PipelineSpec":
@@ -196,6 +234,27 @@ class ReportApp(BaseModel):
     handle: str | None = None  # runner's reference: container name or task ARN
     address: str | None = None  # host:port the control plane proxies to, once known
     error: str | None = None
+
+
+SCHEMA_URL = (
+    "https://raw.githubusercontent.com/hungovercoders/pipeyard/main/schemas/pipeline.schema.json"
+)
+
+
+def pipeline_json_schema() -> dict:
+    """JSON Schema for pipeline.yaml, so editors can check and complete it.
+
+    It covers what a schema can say. The checks across settings (cpu with memory, unique
+    report names) are made when the pipeline is registered.
+    """
+    schema = PipelineSpec.model_json_schema()
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": SCHEMA_URL,
+        "title": "pipeyard pipeline.yaml",
+        "description": "A pipeyard pipeline: a container that writes one dataset.",
+        **{k: v for k, v in schema.items() if k != "title"},
+    }
 
 
 def _plural(n: int, word: str) -> str:

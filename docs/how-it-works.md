@@ -154,6 +154,7 @@ Everything the UI does is available as JSON. Send `Authorization: Bearer <token>
 
 | Method and path | What it does |
 |---|---|
+| `GET /api/openapi.json` | This API described in OpenAPI 3.1, for generating clients. A copy is in [schemas/openapi.json](../schemas/openapi.json). |
 | `POST /api/pipelines` | Register or replace a pipeline. The body is the YAML. Invalid YAML returns 422 with a list of errors. |
 | `GET /api/pipelines` | List pipelines |
 | `GET /api/pipelines/{name}` | One pipeline |

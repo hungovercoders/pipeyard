@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hungovercoders/pipeyard/main/schemas/pipeline.schema.json",
+  "title": "pipeyard pipeline.yaml",
+  "description": "A pipeyard pipeline: a container that writes one dataset.",
+  "$defs": {
+    "DatasetRef": {
+      "additionalProperties": false,
+      "properties": {
+        "dataset": {
+          "description": "A dataset name: lowercase letters, digits and underscores.",
+          "pattern": "^[a-z][a-z0-9_]{0,62}$",
+          "title": "Dataset",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dataset"
+      ],
+      "title": "DatasetRef",
+      "type": "object"
+    },
+    "Report": {
+      "additionalProperties": false,
+      "description": "A report is a web app in a container. pipeyard starts it on demand and proxies to it.",
+      "properties": {
+        "name": {
+          "description": "Shown in the UI. Its lower-case-with-dashes form is the URL slug.",
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "image": {
+          "description": "The image of a web app that serves the report.",
+          "maxLength": 255,
+          "pattern": "^\\S+$",
+          "title": "Image",
+          "type": "string"
+        },
+        "dataset": {
+          "description": "The dataset the report reads.",
+          "pattern": "^[a-z][a-z0-9_]{0,62}$",
+          "title": "Dataset",
+          "type": "string"
+        },
+        "cpu": {
+          "default": 256,
+          "description": "Fargate CPU units: 256, 512, 1024, 2048 or 4096.",
+          "title": "Cpu",
+          "type": "integer"
+        },
+        "memory": {
+          "default": 512,
+          "description": "Memory in MiB. Must be a valid Fargate size for the cpu.",
+          "title": "Memory",
+          "type": "integer"
+        },
+        "idle_timeout_seconds": {
+          "default": 300,
+          "description": "The app is stopped after this long with no request and no open WebSocket.",
+          "maximum": 3000,
+          "minimum": 60,
+          "title": "Idle Timeout Seconds",
+          "type": "integer"
+        },
+        "lifetime_seconds": {
+          "default": 3000,
+          "description": "The longest one start may run, in use or not.",
+          "maximum": 3000,
+          "minimum": 60,
+          "title": "Lifetime Seconds",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "image",
+        "dataset"
+      ],
+      "title": "Report",
+      "type": "object"
+    },
+    "Retention": {
+      "additionalProperties": false,
+      "description": "What to keep of a pipeline's runs. The latest successful run is always kept.",
+      "properties": {
+        "runs": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Keep this many of the newest successful runs.",
+          "title": "Runs"
+        },
+        "days": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Drop runs that finished more than this many days ago.",
+          "title": "Days"
+        }
+      },
+      "title": "Retention",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "description": "The pipeline's name: lowercase letters, digits and dashes.",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$",
+      "title": "Name",
+      "type": "string"
+    },
+    "image": {
+      "description": "The container image to run.",
+      "maxLength": 255,
+      "pattern": "^\\S+$",
+      "title": "Image",
+      "type": "string"
+    },
+    "cpu": {
+      "default": 256,
+      "description": "Fargate CPU units: 256, 512, 1024, 2048 or 4096.",
+      "title": "Cpu",
+      "type": "integer"
+    },
+    "memory": {
+      "default": 512,
+      "description": "Memory in MiB. Must be a valid Fargate size for the cpu.",
+      "title": "Memory",
+      "type": "integer"
+    },
+    "timeout_seconds": {
+      "default": 600,
+      "description": "The run is stopped after this many seconds.",
+      "maximum": 3000,
+      "minimum": 1,
+      "title": "Timeout Seconds",
+      "type": "integer"
+    },
+    "inputs": {
+      "description": "The dataset the run reads, if any.",
+      "items": {
+        "$ref": "#/$defs/DatasetRef"
+      },
+      "maxItems": 1,
+      "title": "Inputs",
+      "type": "array"
+    },
+    "outputs": {
+      "description": "The dataset the run writes. Exactly one.",
+      "items": {
+        "$ref": "#/$defs/DatasetRef"
+      },
+      "maxItems": 1,
+      "minItems": 1,
+      "title": "Outputs",
+      "type": "array"
+    },
+    "reports": {
+      "description": "Web apps in containers that show the dataset.",
+      "items": {
+        "$ref": "#/$defs/Report"
+      },
+      "title": "Reports",
+      "type": "array"
+    },
+    "retention": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Retention"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Which runs to keep. Without it, every run is kept."
+    }
+  },
+  "required": [
+    "name",
+    "image",
+    "outputs"
+  ],
+  "type": "object"
+}
