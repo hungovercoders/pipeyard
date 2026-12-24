@@ -30,6 +30,7 @@ RUN_COLUMNS = {
     "image": "VARCHAR",
     "image_digest": "VARCHAR",
     "contract_version": "VARCHAR",
+    "scheduled_for": "TIMESTAMPTZ",
 }
 MANIFEST_COLUMNS = {
     "dataset": "VARCHAR",

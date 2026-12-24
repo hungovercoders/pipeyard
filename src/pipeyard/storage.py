@@ -145,6 +145,35 @@ class Storage:
         text = self.get_pipeline_text(org_id, name)
         return contract.parse_pipeline(text) if text is not None else None
 
+    def list_orgs(self) -> list[str]:
+        """Every org with anything stored. Only the names: nothing inside an org is read.
+
+        The one listing made as pipeyard itself, not as an org, since it spans them.
+        """
+        s3 = self.s3 or boto3.client("s3", region_name=self.settings.region)
+        pages = s3.get_paginator("list_objects_v2").paginate(
+            Bucket=self.bucket, Prefix="orgs/", Delimiter="/"
+        )
+        names = [
+            p["Prefix"][len("orgs/") : -1] for page in pages for p in page.get("CommonPrefixes", [])
+        ]
+        return sorted(n for n in names if contract.ORG_ID_RE.fullmatch(n))
+
+    def pipeline_times(self, org_id: str) -> dict[str, datetime]:
+        """When each of the org's pipelines was last saved, by name."""
+        prefix, suffix = contract.pipelines_prefix(org_id), "/pipeline.yaml"
+        pages = (
+            self._s3(org_id)
+            .get_paginator("list_objects_v2")
+            .paginate(Bucket=self.bucket, Prefix=prefix)
+        )
+        return {
+            o["Key"][len(prefix) : -len(suffix)]: o["LastModified"]
+            for page in pages
+            for o in page.get("Contents", [])
+            if o["Key"].endswith(suffix)
+        }
+
     def list_pipelines(self, org_id: str) -> list[contract.PipelineSpec]:
         prefix = contract.pipelines_prefix(org_id)
         names = []

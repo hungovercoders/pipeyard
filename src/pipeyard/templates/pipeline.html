@@ -20,6 +20,7 @@
   <div><dt>CPU</dt><dd>{{ spec.cpu }} units</dd></div>
   <div><dt>Memory</dt><dd>{{ spec.memory }} MiB</dd></div>
   <div><dt>Timeout</dt><dd>{{ spec.timeout_seconds }} s</dd></div>
+  {% if spec.schedule %}<div><dt>Schedule</dt><dd><span class="mono">{{ spec.schedule }}</span> UTC{% if next_run %} · next {{ next_run.strftime("%Y-%m-%d %H:%M") }}{% endif %}</dd></div>{% endif %}
   {% if spec.retention %}<div><dt>Keeps</dt><dd>{% if spec.retention.runs %}last {{ spec.retention.runs }} successful run{{ "" if spec.retention.runs == 1 else "s" }}{% endif %}{% if spec.retention.runs and spec.retention.days %}, {% endif %}{% if spec.retention.days %}{{ spec.retention.days }} day{{ "" if spec.retention.days == 1 else "s" }}{% endif %}</dd></div>{% endif %}
 </dl>
 

@@ -6,7 +6,8 @@ nothing can address an object outside ``orgs/{org_id}/``. See docs/container-con
 
 import re
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Literal
 
 import yaml
@@ -129,6 +130,79 @@ class Report(_Strict):
         return self
 
 
+# --- schedules: five-field cron, in UTC ---------------------------------------------------
+
+CRON_FIELDS = (("minute", 0, 59), ("hour", 0, 23), ("day of month", 1, 31), ("month", 1, 12))
+CRON_EXAMPLE = "for example '0 6 * * *' for 06:00 UTC every day"
+CRON_SEARCH_DAYS = 366 * 5  # far enough to find 29 February
+
+
+def _cron_field(text: str, name: str, low: int, high: int) -> frozenset[int]:
+    """The values one field allows: ``*``, ``5``, ``1-5``, ``*/15``, ``1-10/2``, or a list."""
+    values: set[int] = set()
+    for part in text.split(","):
+        span, _, step = part.partition("/")
+        first, dash, last = span.partition("-")
+        if span == "*":
+            first, last = str(low), str(high)
+        elif not dash:
+            last = str(high) if step else first
+        if not (first.isdigit() and last.isdigit() and (step.isdigit() or "/" not in part)):
+            raise ValueError(f"the {name} '{text}' is not understood; {CRON_EXAMPLE}")
+        start, end, every = int(first), int(last), int(step or 1)
+        if not (low <= start <= end <= high) or every < 1:
+            raise ValueError(f"the {name} '{text}' must be within {low} to {high}")
+        values.update(range(start, end + 1, every))
+    return frozenset(values)
+
+
+@lru_cache(maxsize=256)
+def _cron(expression: str) -> tuple:
+    fields = expression.split()
+    if len(fields) != 5:
+        raise ValueError(
+            "must be five fields: minute, hour, day of month, month and day of week; "
+            + CRON_EXAMPLE
+        )
+    minute, hour, day, month = (
+        _cron_field(text, *spec) for text, spec in zip(fields, CRON_FIELDS, strict=False)
+    )
+    weekday = frozenset(d % 7 for d in _cron_field(fields[4], "day of week", 0, 7))  # 7 is Sunday
+    return minute, hour, day, month, weekday, fields[2] == "*", fields[4] == "*"
+
+
+def _cron_days(expression: str, start: datetime, step: int):
+    """Each day the schedule runs on, from ``start`` forwards or backwards, with its times."""
+    minute, hour, day, month, weekday, any_day, any_weekday = _cron(expression)
+    times = [(h, m) for h in sorted(hour) for m in sorted(minute)]
+    date = start.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    for _ in range(CRON_SEARCH_DAYS):
+        on_day, on_weekday = date.day in day, date.isoweekday() % 7 in weekday
+        # As cron has it: with both a day of month and a day of week given, either will do.
+        chosen = on_day and on_weekday if any_day or any_weekday else on_day or on_weekday
+        if date.month in month and chosen:
+            yield [date.replace(hour=h, minute=m) for h, m in times]
+        date += timedelta(days=step)
+
+
+def cron_next(expression: str, after: datetime) -> datetime | None:
+    """The first time the schedule comes round after ``after``."""
+    for times in _cron_days(expression, after, 1):
+        later = [t for t in times if t > after]
+        if later:
+            return later[0]
+    return None
+
+
+def cron_previous(expression: str, now: datetime) -> datetime | None:
+    """The most recent time the schedule came round, ``now`` included."""
+    for times in _cron_days(expression, now, -1):
+        earlier = [t for t in times if t <= now]
+        if earlier:
+            return earlier[-1]
+    return None
+
+
 class Retention(_Strict):
     """What to keep of a pipeline's runs. The latest successful run is always kept."""
 
@@ -172,6 +246,19 @@ class PipelineSpec(_Strict):
     retention: Retention | None = Field(
         default=None, description="Which runs to keep. Without it, every run is kept."
     )
+    schedule: str | None = Field(
+        default=None,
+        max_length=100,
+        description="When to run it without being asked: a five-field cron expression, in "
+        "UTC. For example '0 6 * * *' runs at 06:00 UTC every day.",
+    )
+
+    @field_validator("schedule")
+    @classmethod
+    def _check_schedule(cls, value: str | None) -> str | None:
+        if value is not None and cron_next(value, datetime.now(UTC)) is None:
+            raise ValueError("never comes round: no date matches it")
+        return value
 
     @model_validator(mode="after")
     def _check(self) -> "PipelineSpec":
@@ -219,6 +306,7 @@ class RunRecord(BaseModel):
     image_digest: str | None = None  # the image that actually ran, as sha256:...
     contract_version: str | None = None  # the data contract version it was checked against
     warnings: str | None = None  # contract rules of severity warning/info that were not met
+    scheduled_for: datetime | None = None  # the scheduled time this run is for; None if asked for
 
 
 class ReportApp(BaseModel):

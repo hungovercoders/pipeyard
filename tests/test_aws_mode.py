@@ -498,7 +498,12 @@ def test_stack_s3_access_is_abac_on_the_org_tag(template):
             for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"])
         )
     ]
-    assert len(s3_statements) == 2  # only the run role touches S3
+    # The control plane itself may only list which orgs exist: the names under orgs/.
+    (org_names,) = [s for s in s3_statements if "PrincipalTag" not in str(s)]
+    assert org_names["Action"] == "s3:ListBucket"
+    assert org_names["Condition"] == {"StringEquals": {"s3:prefix": "orgs/", "s3:delimiter": "/"}}
+    s3_statements.remove(org_names)
+    assert len(s3_statements) == 2  # everything else in S3 is done as the run role
     for statement in s3_statements:
         assert "orgs/${aws:PrincipalTag/org_id}/*" in str(statement)
     # the run role can only be assumed by the control plane, and only with session tags
@@ -557,6 +562,9 @@ def test_stack_openlineage_url_is_optional(template):
 
 
 def _stack(**kwargs) -> dict:
+    infra = str(Path(__file__).parent.parent / "infra")
+    if infra not in sys.path:
+        sys.path.insert(0, infra)
     import aws_cdk as cdk
     from aws_cdk.assertions import Template
     from stack import PipeyardStack
