@@ -254,6 +254,7 @@ v0 is deliberately small. These are known gaps, not oversights:
 | [Data contracts](docs/data-contracts.md) | Holding a dataset to an ODCS contract: schema, quality rules, what is not checked yet |
 | [Lineage](docs/lineage.md) | The lineage diagram on each page, the OpenLineage events pipeyard records, and sending them to a lineage tool |
 | [Signing in](docs/sign-in.md) | Connecting your own sign-in provider with OpenID Connect |
+| [Deploy from GitHub Actions](docs/deploy-from-github.md) | A push deploys a pipeline, with no secret stored in GitHub |
 | [How it works](docs/how-it-works.md) | A run and a report from click to screen, the storage layout, the API, how orgs are isolated |
 | [Local development](docs/local-development.md) | The task commands, the AWS emulator, tests, troubleshooting |
 | [Deploying to AWS](docs/deploy-aws.md) | Step by step, what is created, v0 tradeoffs |

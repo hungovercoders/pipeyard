@@ -17,9 +17,11 @@ signs itself after a successful sign-in, otherwise the same token an API caller 
 
 import base64
 import hashlib
+import json
 import secrets
 import time
 from dataclasses import dataclass
+from typing import NamedTuple
 from urllib.parse import urlencode
 
 import boto3
@@ -53,9 +55,52 @@ class LoginAttempt:
     next: str
 
 
+class Identity(NamedTuple):
+    """Who a token is for. ``pipelines`` limits a deployer to names matching these patterns."""
+
+    org_id: str
+    role: str  # editor, viewer, or deployer (a repository's workflow)
+    pipelines: tuple[str, ...] | None = None
+
+
+def parse_deployers(text: str) -> dict[str, dict]:
+    """The repositories allowed to deploy, from PIPEYARD_GITHUB_DEPLOYERS. Raises ValueError."""
+    if not text.strip():
+        return {}
+    try:
+        raw = json.loads(text)
+    except ValueError as e:
+        raise ValueError(f"PIPEYARD_GITHUB_DEPLOYERS is not valid JSON: {e}") from e
+    if not isinstance(raw, dict):
+        raise ValueError('PIPEYARD_GITHUB_DEPLOYERS must be a mapping: {"owner/repo": {...}}')
+    out = {}
+    for repo, entry in raw.items():
+        where = f"PIPEYARD_GITHUB_DEPLOYERS['{repo}']"
+        if repo.count("/") != 1 or not all(repo.split("/")):
+            raise ValueError(f"{where}: a repository is written owner/name")
+        if not isinstance(entry, dict) or not ORG_ID_RE.fullmatch(str(entry.get("org", ""))):
+            raise ValueError(f'{where}: needs "org", the org it deploys to')
+        unknown = set(entry) - {"org", "pipelines", "ref"}
+        if unknown:
+            raise ValueError(f"{where}: does not understand {', '.join(sorted(unknown))}")
+        patterns = entry.get("pipelines", ["*"])
+        if not isinstance(patterns, list) or not all(isinstance(p, str) and p for p in patterns):
+            raise ValueError(f'{where}: "pipelines" is a list of names or patterns like "orders-*"')
+        ref = entry.get("ref")
+        if ref is not None and not (isinstance(ref, str) and ref.startswith("refs/")):
+            raise ValueError(f'{where}: "ref" is a full ref such as refs/heads/main')
+        # GitHub treats owner and repository names without regard to case.
+        out[repo.lower()] = {"org": entry["org"], "pipelines": tuple(patterns), "ref": ref}
+    return out
+
+
 class Auth:
     def __init__(self, settings: Settings):
         self.settings = settings
+        self.deployers = parse_deployers(settings.github_deployers)
+        self._github_keys = jwt.PyJWKClient(
+            settings.github_issuer.rstrip("/") + "/.well-known/jwks"
+        )
         if settings.oidc_issuer:
             self.kind = "oidc"
             self.issuer = settings.oidc_issuer.rstrip("/")
@@ -95,8 +140,46 @@ class Auth:
             held = []
         return "editor" if self.settings.editor_role in held else "viewer"
 
-    def identity(self, token: str) -> tuple[str, str]:
-        """Verify the token and return its org and role. Raises AuthError if it is not good."""
+    def identity(self, token: str) -> Identity:
+        """Verify the token and say who it is for. Raises AuthError if it is not good."""
+        if self.deployers and self._issuer(token) == self.settings.github_issuer:
+            return self._github(token)
+        return Identity(*self._person(token))
+
+    @staticmethod
+    def _issuer(token: str) -> str | None:
+        """Who a token claims to be from. Unverified: only used to choose how to verify it."""
+        try:
+            return jwt.decode(token, options={"verify_signature": False}).get("iss")
+        except jwt.PyJWTError:
+            return None
+
+    def _github(self, token: str) -> Identity:
+        """A workflow's token from GitHub Actions: good only for a repository on the list."""
+        try:
+            claims = jwt.decode(
+                token,
+                self._github_keys.get_signing_key_from_jwt(token).key,
+                algorithms=["RS256"],
+                issuer=self.settings.github_issuer,
+                audience=self.settings.github_audience,
+                options={"require": ["exp", "iss", "aud"]},
+            )
+        except jwt.PyJWTError as e:
+            raise AuthError(f"invalid GitHub Actions token: {e}") from e
+        repository = str(claims.get("repository", ""))
+        allowed = self.deployers.get(repository.lower())
+        if allowed is None:
+            raise AuthError(f"the repository '{repository}' is not allowed to deploy here")
+        if allowed["ref"] and claims.get("ref") != allowed["ref"]:
+            raise AuthError(
+                f"the repository '{repository}' may deploy here from {allowed['ref']} only, "
+                f"not from {claims.get('ref')}"
+            )
+        return Identity(allowed["org"], "deployer", allowed["pipelines"])
+
+    def _person(self, token: str) -> tuple[str, str]:
+        """Verify a person's token and return its org and role."""
         try:
             if self.kind == "dev":
                 claims = jwt.decode(

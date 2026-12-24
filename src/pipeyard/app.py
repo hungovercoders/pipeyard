@@ -12,6 +12,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatchcase
 from pathlib import Path as FsPath
 from typing import Annotated
 from urllib.parse import parse_qs, quote
@@ -30,7 +31,7 @@ from fastapi.responses import (
 from fastapi.templating import Jinja2Templates
 
 from . import contract, datacontract, proxy, query
-from .auth import COOKIE, LOGIN_COOKIE, Auth, AuthError
+from .auth import COOKIE, LOGIN_COOKIE, Auth, AuthError, Identity
 from .config import DEV_SECRET, Settings
 from .contract import ContractError, PipelineSpec, Report, ReportApp, RunRecord
 from .lineage import (
@@ -218,12 +219,28 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         app.add_middleware(RenewSession)
 
     def current_org(request: Request) -> str:
-        org_id, request.state.role = identity_from(request)
-        return org_id
+        who = identity_from(request)
+        request.state.role, request.state.pipelines = who.role, who.pipelines
+        return who.org_id
+
+    def current_deployer(request: Request) -> str:
+        """The org of someone, or of a repository's workflow, that may deploy pipelines."""
+        org_id = current_org(request)
+        return org_id if request.state.role == "deployer" else current_editor(request)
+
+    def may_deploy(request: Request, name: str) -> None:
+        """A repository's workflow may only touch the pipelines it was given."""
+        allowed = request.state.pipelines
+        if allowed is not None and not any(fnmatchcase(name, pattern) for pattern in allowed):
+            raise HTTPException(403, f"this repository may not deploy the pipeline '{name}'")
 
     def current_editor(request: Request) -> str:
         """The org of someone who may change things. Viewers are refused."""
         org_id = current_org(request)
+        if request.state.role == "deployer":
+            raise HTTPException(
+                403, "a repository's workflow can deploy and run its pipelines, and nothing else"
+            )
         if request.state.role != "editor":
             raise HTTPException(
                 403,
@@ -233,9 +250,9 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return org_id
 
     def org_from(connection: Request | WebSocket) -> str:
-        return identity_from(connection)[0]
+        return identity_from(connection).org_id
 
-    def identity_from(connection: Request | WebSocket) -> tuple[str, str]:
+    def identity_from(connection: Request | WebSocket) -> Identity:
         header = connection.headers.get("authorization", "")
         bearer = header.lower().startswith("bearer ")
         token = header[7:] if bearer else connection.cookies.get(COOKIE)
@@ -248,6 +265,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 
     Org = Annotated[str, Depends(current_org)]
     Editor = Annotated[str, Depends(current_editor)]  # for every route that changes something
+    Deployer = Annotated[str, Depends(current_deployer)]  # ...or that a workflow may use too
 
     @app.exception_handler(HTTPException)
     def on_http_error(request: Request, exc: HTTPException):
@@ -1202,7 +1220,9 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 
     @app.post("/api/pipelines", status_code=201)
     def api_register_pipeline(
-        org_id: Editor, body: Annotated[bytes, Body(media_type="application/yaml")]
+        request: Request,
+        org_id: Deployer,
+        body: Annotated[bytes, Body(media_type="application/yaml")],
     ):
         """Body is the pipeline.yaml text. Re-posting the same name replaces it."""
         try:
@@ -1212,6 +1232,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             raise HTTPException(422, ["pipeline.yaml must be UTF-8"]) from e
         except ContractError as e:
             raise HTTPException(422, e.errors) from e
+        may_deploy(request, spec.name)
         storage.put_pipeline(org_id, spec.name, text)
         return spec
 
@@ -1256,7 +1277,8 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         return get_pipeline(org_id, name)
 
     @app.post("/api/pipelines/{name}/runs", status_code=201)
-    def api_trigger(org_id: Editor, name: PipelineName):
+    def api_trigger(request: Request, org_id: Deployer, name: PipelineName):
+        may_deploy(request, name)
         return trigger(org_id, get_pipeline(org_id, name))
 
     @app.get("/api/pipelines/{name}/runs")
