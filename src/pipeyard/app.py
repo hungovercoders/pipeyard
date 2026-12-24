@@ -67,6 +67,7 @@ reports:
 
 FARGATE_REPORT_PORT = 8080
 API_VERSION = "0.1.0"
+LOG_LINES = 500  # of a run's output, kept with it
 USAGE_SAVE_SECONDS = 60  # how often a report's last use is written to S3, at most
 SWEEP_SECONDS = 15  # how often finished runs and idle report apps are looked for
 log = logging.getLogger("pipeyard")
@@ -504,6 +505,12 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             # Report apps read the dataset's files directly, so a failed run must not leave
             # any behind: after this, a run= directory with a manifest is always a good one.
             storage.delete_output(run.org_id, run.dataset, run.run_id)
+        try:  # keep what it printed: the container is about to be removed
+            output = runner.logs(run.handle, LOG_LINES)
+            if output:
+                storage.put_run_log(run.org_id, run.run_id, output)
+        except Exception:  # noqa: BLE001 - a run without saved logs is still a settled run
+            log.exception("could not save the log of run %s", run.run_id)
         runner.cleanup(run.handle)  # only after the outcome is saved
         try:
             apply_retention(run.org_id, run.pipeline)
@@ -984,6 +991,26 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
     @app.delete("/api/pipelines/{name}", status_code=204)
     def api_delete_pipeline(org_id: Org, name: PipelineName):
         delete_pipeline(org_id, name)
+
+    def run_log(org_id: str, run_id: str) -> str:
+        """What a run's container printed: live while it runs, then the last lines kept."""
+        run = storage.get_run(org_id, run_id)
+        if run is None:
+            raise HTTPException(404, f"run '{run_id}' not found")
+        if run.status == "running" and run.handle:
+            return runner.logs(run.handle, LOG_LINES)
+        text = storage.get_run_log(org_id, run_id)
+        if text is None:
+            raise HTTPException(404, f"run '{run_id}' has no log: its container printed nothing")
+        return text
+
+    @app.get("/api/runs/{run_id}/logs", response_class=PlainTextResponse)
+    def api_run_log(org_id: Org, run_id: RunId):
+        return run_log(org_id, run_id)
+
+    @app.get("/runs/{run_id}/logs", response_class=PlainTextResponse)
+    def ui_run_log(org_id: Org, run_id: RunId):
+        return run_log(org_id, run_id)
 
     @app.delete("/api/runs/{run_id}", status_code=204)
     def api_delete_run(org_id: Org, run_id: RunId):

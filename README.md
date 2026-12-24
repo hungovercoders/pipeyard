@@ -244,7 +244,6 @@ v0 is deliberately small. These are known gaps, not oversights:
 - Image signature checks. Runs record the digest of the image that ran, but nothing verifies who built it.
 - Egress controls for run containers
 - A catalogue (DuckLake, S3 Tables): datasets are plain Hive-partitioned Parquet
-- Run logs in the UI for AWS runs (they are in CloudWatch Logs)
 
 ## Documentation
 

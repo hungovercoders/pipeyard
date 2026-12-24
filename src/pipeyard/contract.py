@@ -405,6 +405,10 @@ def run_key(org_id: str, run_id: str) -> str:
     return f"{runs_prefix(org_id)}{run_id}.json"
 
 
+def run_log_key(org_id: str, run_id: str) -> str:
+    return f"{org_prefix(org_id)}logs/{run_id}.log"
+
+
 def datasets_prefix(org_id: str) -> str:
     return f"{org_prefix(org_id)}datasets/"
 

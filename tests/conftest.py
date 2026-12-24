@@ -66,6 +66,7 @@ class FakeRunner:
         self.cleaned: list[str] = []
         self.apps: dict[str, FakeApp] = {}
         self.app_ready = True
+        self.output: dict[str, list[str]] = {}  # what a container printed, if not the default
         self.forgotten: set[str] = set()  # ids the runner no longer lists, as ECS does in time
 
     def known(self):
@@ -126,6 +127,11 @@ class FakeRunner:
         # Like the real runners: unknown once cleaned up, and never forgets before that.
         return self.states.get(handle) or RunState(False, None, "container no longer exists", True)
 
+    def logs(self, handle, lines):
+        if handle not in self.states:
+            return ""  # removed, as a real container is after cleanup
+        return "\n".join(self.output.get(handle, [f"output of {handle}"])[-lines:])
+
     def cleanup(self, handle):
         self.cleaned.append(handle)
         self.states.pop(handle, None)
@@ -162,10 +168,24 @@ def storage(settings) -> Storage:
             f"AWS emulator not reachable at {settings.s3_endpoint_url} ({e}). Run `task emulator`."
         )
     yield storage
-    objects = storage.s3.list_objects_v2(Bucket=storage.bucket).get("Contents", [])
-    for obj in objects:
-        storage.s3.delete_object(Bucket=storage.bucket, Key=obj["Key"])
+    empty(storage)
     storage.s3.delete_bucket(Bucket=storage.bucket)
+
+
+def empty(storage: Storage) -> None:
+    s3 = storage.s3
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=storage.bucket):
+        for obj in page.get("Contents", []):
+            s3.delete_object(Bucket=storage.bucket, Key=obj["Key"])
+
+
+@pytest.fixture(autouse=True)
+def _clean_bucket(request):
+    """Leave the bucket empty after each test: the emulator keeps at most 1000 objects in
+    one, which a whole run of the suite would otherwise pass."""
+    yield
+    if "storage" in request.fixturenames:
+        empty(request.getfixturevalue("storage"))
 
 
 @pytest.fixture

@@ -20,6 +20,7 @@ from .config import Settings
 
 TIMEOUT_EXIT_CODE = 124
 TIMEOUT_LABEL = "pipeyard.timeout_seconds"
+ERROR_LINES = 15  # of a failed container's output, shown with the run's error
 FINGERPRINT_TAG = "pipeyard_definition"  # on a task definition: what it was registered from
 
 
@@ -62,6 +63,9 @@ class Runner(Protocol):
 
     def stop(self, handle: str) -> None:
         """Stop a container now. Harmless if it has already gone."""
+
+    def logs(self, handle: str, lines: int) -> str:
+        """The last ``lines`` lines the container printed; empty if there are none to be had."""
 
     def known(self) -> list[tuple[str, str]]:
         """``(org_id, run_id)`` of every container the runner still knows, running or stopped.
@@ -181,13 +185,16 @@ class DockerRunner:
                 return RunState(False, TIMEOUT_EXIT_CODE, "timed out")
         detail = ""
         if code != 0:
-            logs = subprocess.run(
-                ["docker", "logs", "--tail", "15", handle], capture_output=True, text=True
-            )
-            detail = (logs.stdout + logs.stderr).strip()
+            detail = self.logs(handle, ERROR_LINES)
             if state.get("OOMKilled"):
                 detail = f"out of memory\n{detail}".strip()
         return RunState(False, code, detail)
+
+    def logs(self, handle: str, lines: int) -> str:
+        proc = subprocess.run(
+            ["docker", "logs", "--tail", str(lines), handle], capture_output=True, text=True
+        )
+        return (proc.stdout + proc.stderr).strip() if proc.returncode == 0 else ""
 
     def cleanup(self, handle: str) -> None:
         subprocess.run(["docker", "rm", "--force", handle], capture_output=True)
@@ -237,9 +244,10 @@ class FargateRunner:
     template, has changed.
     """
 
-    def __init__(self, settings: Settings, ecs=None):
+    def __init__(self, settings: Settings, ecs=None, cloudwatch=None):
         self.settings = settings
         self.ecs = ecs or boto3.client("ecs", region_name=settings.region)
+        self.cloudwatch = cloudwatch or boto3.client("logs", region_name=settings.region)
 
     def start(self, job: Job, org_id: str, run_id: str, env: dict[str, str]) -> str:
         template = self.ecs.describe_task_definition(
@@ -336,8 +344,27 @@ class FargateRunner:
         if codes.get("timeout") == TIMEOUT_EXIT_CODE:
             return RunState(False, TIMEOUT_EXIT_CODE, "timed out", image_digest=digest)
         code = codes.get("pipeline")
-        detail = "" if code == 0 else task.get("stoppedReason", "")
+        detail = ""
+        if code != 0:  # why ECS stopped it, then what the container had to say for itself
+            parts = [task.get("stoppedReason", ""), self.logs(handle, ERROR_LINES)]
+            detail = "\n".join(p for p in parts if p)
         return RunState(False, code, detail, image_digest=digest)
+
+    def logs(self, handle: str, lines: int) -> str:
+        """From CloudWatch Logs, where the task template sends the container's output."""
+        if not self.settings.run_log_group:
+            return ""
+        stream = f"{self.settings.run_log_prefix}/pipeline/{handle.rsplit('/', 1)[-1]}"
+        try:
+            events = self.cloudwatch.get_log_events(
+                logGroupName=self.settings.run_log_group,
+                logStreamName=stream,
+                limit=lines,
+                startFromHead=False,
+            )["events"]
+        except self.cloudwatch.exceptions.ClientError:
+            return ""  # no stream: the container never started, or printed nothing
+        return "\n".join(e["message"].rstrip("\n") for e in events)
 
     def cleanup(self, handle: str) -> None:
         pass  # ECS removes stopped tasks itself
