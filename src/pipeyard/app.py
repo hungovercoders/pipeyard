@@ -7,6 +7,7 @@ nowhere else. No route takes an org in its path, query or body.
 import asyncio
 import logging
 import re
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -49,7 +50,7 @@ reports:
 """
 
 FARGATE_REPORT_PORT = 8080
-SWEEP_SECONDS = 15  # how often idle report apps are looked for
+SWEEP_SECONDS = 15  # how often finished runs and idle report apps are looked for
 log = logging.getLogger("pipeyard")
 ROUTE_CACHE_SECONDS = 15
 
@@ -82,10 +83,11 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         async def sweeper() -> None:
             while True:
                 await asyncio.sleep(SWEEP_SECONDS)
-                try:
-                    await run_in_threadpool(sweep_idle)
-                except Exception:  # noqa: BLE001 - keep sweeping whatever one pass hits
-                    log.exception("idle sweep failed")
+                for sweep in (settle_runs, sweep_idle):
+                    try:
+                        await run_in_threadpool(sweep)
+                    except Exception:  # noqa: BLE001 - keep sweeping whatever one pass hits
+                        log.exception("%s failed", sweep.__name__)
 
         task = asyncio.create_task(sweeper())
         yield
@@ -332,10 +334,34 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         )
         lineage.emit(app_.org_id, app_.instance_id, event)
 
+    settling: dict[str, threading.Lock] = {}  # one lock per run being settled right now
+    settling_guard = threading.Lock()
+
     def reconcile(run: RunRecord) -> RunRecord:
-        """If a run is still marked running, ask the runner and settle the record."""
+        """If a run is still marked running, ask the runner and settle the record.
+
+        A page poll and the background sweep can reach the same run together. Only one
+        settles it; the other waits and takes the saved result.
+        """
         if run.status != "running" or run.handle is None:
             return run
+        with settling_guard:
+            lock = settling.setdefault(run.run_id, threading.Lock())
+        waited = not lock.acquire(blocking=False)
+        if waited:
+            lock.acquire()
+        try:
+            if waited:
+                run = storage.get_run(run.org_id, run.run_id) or run
+                if run.status != "running":
+                    return run
+            return settle(run)
+        finally:
+            lock.release()
+            with settling_guard:
+                settling.pop(run.run_id, None)
+
+    def settle(run: RunRecord) -> RunRecord:
         state = runner.poll(run.handle)
         if state.running:
             return run
@@ -429,6 +455,36 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         for entry in listed.values():
             entry.setdefault("contract", None)
         return sorted(listed.values(), key=lambda d: d["dataset"])
+
+    settled: set[str] = set()  # runs the sweep need not read again
+
+    def settle_runs() -> list[str]:
+        """Settle every finished run, whether or not anyone is looking. Returns their ids.
+
+        The runner says which containers exist, so this needs no list of its own and finds
+        runs started before a restart. A run is settled within one sweep of its container
+        stopping, which is also when its lineage end event goes out.
+        """
+        known = [(o, r) for o, r in runner.known() if contract.RUN_ID_RE.fullmatch(r)]
+        settled.intersection_update(r for _, r in known)
+        done = []
+        for org_id, run_id in known:
+            if run_id in settled:
+                continue
+            try:
+                run = storage.get_run(org_id, run_id)
+                if run is None:  # a report app, or a run whose record is about to be written
+                    continue
+                was_running = run.status == "running"
+                if reconcile(run).status != "running":
+                    settled.add(run_id)
+                    if was_running:
+                        done.append(run_id)
+            except Exception:  # noqa: BLE001 - one bad run must not hold up the others
+                log.exception("could not settle run %s", run_id)
+        return done
+
+    app.state.settle_runs = settle_runs
 
     def list_runs(org_id: str, pipeline: str | None = None) -> list[dict]:
         runs = query.list_runs(settings, org_id, pipeline)

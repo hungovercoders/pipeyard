@@ -29,11 +29,12 @@ sequenceDiagram
 
 Three things in that picture are worth a closer look.
 
-**pipeyard never waits on your container.** Starting a run returns immediately. The outcome
-is worked out the next time anyone reads the run: pipeyard asks the runner how the
-container ended, checks the output, and saves the verdict. That is why there is no worker
-process or queue to operate for runs. The cost is that a run nobody looks at stays "running" in its
-record until somebody does, although opening the datasets page counts as looking.
+**pipeyard never waits on your container.** Starting a run returns immediately. Every 15
+seconds a small sweep asks the runner which containers it knows, and for each one that has
+stopped it checks the output and saves the verdict. Reading a run does the same on the
+spot, so a page you are watching updates sooner. Nobody has to look at a run for it to be
+settled, and because the runner is asked rather than a list kept in memory, runs started
+before a restart are picked up too. There is still no worker process or queue to operate.
 
 **The run record is the source of truth.** Your container writes the data and the manifest,
 but only pipeyard writes the run record, and the datasets page counts *only* the runs it

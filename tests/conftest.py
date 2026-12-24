@@ -63,6 +63,11 @@ class FakeRunner:
         self.cleaned: list[str] = []
         self.apps: dict[str, FakeApp] = {}
         self.app_ready = True
+        self.forgotten: set[str] = set()  # ids the runner no longer lists, as ECS does in time
+
+    def known(self):
+        seen = {s["run_id"]: s["org_id"] for s in self.started}
+        return [(o, r) for r, o in seen.items() if r in self.states and r not in self.forgotten]
 
     def start(self, job, org_id, run_id, env):
         self.started.append({"job": job, "org_id": org_id, "run_id": run_id, "env": env})
