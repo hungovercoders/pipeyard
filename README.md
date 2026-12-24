@@ -241,7 +241,7 @@ v0 is deliberately small. These are known gaps, not oversights:
 - More than one output dataset, or more than one input, per pipeline
 - A multi-org admin UI and org onboarding
 - Billing and metering
-- Image signing and provenance checks
+- Image signature checks. Runs record the digest of the image that ran, but nothing verifies who built it.
 - Egress controls for run containers
 - A catalogue (DuckLake, S3 Tables): datasets are plain Hive-partitioned Parquet
 - Run logs in the UI for AWS runs (they are in CloudWatch Logs)

@@ -215,6 +215,8 @@ class RunRecord(BaseModel):
     finished_at: datetime | None = None
     row_count: int | None = None
     error: str | None = None
+    image: str | None = None  # the image reference the pipeline named, e.g. repo/app:latest
+    image_digest: str | None = None  # the image that actually ran, as sha256:...
     contract_version: str | None = None  # the data contract version it was checked against
     warnings: str | None = None  # contract rules of severity warning/info that were not met
 
@@ -231,6 +233,8 @@ class ReportApp(BaseModel):
     expires_at: datetime
     port: int
     idle_timeout_seconds: int = 300
+    image: str | None = None
+    image_digest: str | None = None  # the image that is actually running, once known
     handle: str | None = None  # runner's reference: container name or task ARN
     address: str | None = None  # host:port the control plane proxies to, once known
     error: str | None = None

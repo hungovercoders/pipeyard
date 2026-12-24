@@ -260,9 +260,16 @@ A run record (`runs/{run_id}.json`) looks like:
   "dataset": "transactions", "status": "succeeded",
   "started_at": "2026-11-27T18:03:05Z", "finished_at": "2026-11-27T18:03:07Z",
   "timeout_seconds": 600, "output_uri": "s3://...", "row_count": 10000, "error": null,
+  "image": "registry.example.com/fake-transactions:latest",
+  "image_digest": "sha256:c2e5e325c776ea9e114...",
   "handle": "pipeyard-20261127t180305z-3e2ee9cc"
 }
 ```
+
+`image` is the reference the pipeline named, which may be a moving tag such as `:latest`.
+`image_digest` is the image that actually ran, so a run can be traced to exact code: the
+registry's digest, or locally the image's id if it was never pushed. It is filled in when
+the run is settled, and is empty for a run whose container never started.
 
 `status` is `running`, `succeeded` or `failed`. `reports/{pipeline}/{slug}.json` is
 pipeyard's note of a report's current app: `starting`, `running` or `stopped`, when it

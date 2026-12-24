@@ -47,6 +47,11 @@ them somewhere is one setting.
 
 Every run gets exactly one `START` and one ending, as the standard requires.
 
+**Which image ran.** Each run's ending, and each report's events, carry a `pipeyard_image`
+run facet with the image reference and the digest of the image that actually ran. The
+standard has no facet for this, so it is one of pipeyard's own, described by
+[schemas/ImageRunFacet.json](../schemas/ImageRunFacet.json).
+
 **Data contract results.** If the dataset has a [data contract](data-contracts.md), the
 run's ending also lists every test made on what it wrote, passed or failed, as
 OpenLineage's data quality assertions: one for each column's presence and type, one for

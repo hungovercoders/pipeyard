@@ -41,6 +41,7 @@ class RunState:
     exit_code: int | None = None
     detail: str = ""  # why it failed, if it did: log tail or stop reason
     gone: bool = False  # the runner no longer knows this container; nothing can be said
+    image_digest: str = ""  # exactly which image it is running or ran, once known
 
 
 class Runner(Protocol):
@@ -144,6 +145,24 @@ class DockerRunner:
         if proc.returncode != 0:
             return RunState(False, None, "container no longer exists", gone=True)
         info = json.loads(proc.stdout)
+        result = self._state(handle, info)
+        result.image_digest = self._digest(info.get("Image", ""))
+        return result
+
+    @staticmethod
+    def _digest(image_id: str) -> str:
+        """The registry digest if the image was pulled, else its local id. Both are sha256."""
+        if not image_id:
+            return ""
+        proc = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", image_id],
+            capture_output=True,
+            text=True,
+        )
+        pulled = json.loads(proc.stdout) if proc.returncode == 0 and proc.stdout.strip() else []
+        return pulled[0].split("@", 1)[1] if pulled else image_id
+
+    def _state(self, handle: str, info: dict) -> RunState:
         state = info["State"]
         timeout = int(info["Config"]["Labels"].get(TIMEOUT_LABEL, 0))
         started = _docker_time(state["StartedAt"])
@@ -309,14 +328,16 @@ class FargateRunner:
         if not result["tasks"]:  # ECS forgets stopped tasks after about an hour
             return RunState(False, None, "task no longer exists", gone=True)
         task = result["tasks"][0]
+        main = next((c for c in task["containers"] if c["name"] == "pipeline"), {})
+        digest = main.get("imageDigest", "")  # filled in once the image has been pulled
         if task["lastStatus"] != "STOPPED":
-            return RunState(True)
+            return RunState(True, image_digest=digest)
         codes = {c["name"]: c.get("exitCode") for c in task["containers"]}
         if codes.get("timeout") == TIMEOUT_EXIT_CODE:
-            return RunState(False, TIMEOUT_EXIT_CODE, "timed out")
+            return RunState(False, TIMEOUT_EXIT_CODE, "timed out", image_digest=digest)
         code = codes.get("pipeline")
         detail = "" if code == 0 else task.get("stoppedReason", "")
-        return RunState(False, code, detail)
+        return RunState(False, code, detail, image_digest=digest)
 
     def cleanup(self, handle: str) -> None:
         pass  # ECS removes stopped tasks itself

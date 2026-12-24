@@ -6,7 +6,7 @@
     <tr><th>Run</th><th>Status</th><th>Started (UTC)</th><th class="num">Duration</th><th class="num">Rows</th><th></th></tr>
     {% for r in runs %}
     <tr>
-      <td class="mono">{{ r.run_id }}</td>
+      <td class="mono">{{ r.run_id }}{% if r.image_digest %}<div class="err" title="{{ r.image }}@{{ r.image_digest }}">image {{ r.image_digest.split(":")[-1][:12] }}</div>{% endif %}</td>
       <td class="wrap"><span class="status {{ r.status }}">{{ r.status }}</span>
         {% if r.error %}<div class="err mono">{{ r.error }}</div>{% endif %}
         {% if r.warnings %}<div class="err warn mono">warnings:

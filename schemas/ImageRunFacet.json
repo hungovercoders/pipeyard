@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hungovercoders/pipeyard/main/schemas/ImageRunFacet.json",
+  "$defs": {
+    "ImageRunFacet": {
+      "description": "The container image a pipeyard run or report app used.",
+      "allOf": [
+        {
+          "$ref": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/RunFacet"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "string",
+              "description": "The image reference the pipeline named, which may be a moving tag.",
+              "example": "registry.example.com/orders:latest"
+            },
+            "digest": {
+              "type": "string",
+              "description": "The image that actually ran: its registry digest, or its local id if it was never pushed. Absent if the container never started.",
+              "example": "sha256:4b825dc642cb6eb9a060e54bf8d69288fbee4904..."
+            }
+          },
+          "required": [
+            "image"
+          ]
+        }
+      ],
+      "type": "object"
+    }
+  },
+  "type": "object",
+  "properties": {
+    "pipeyard_image": {
+      "$ref": "#/$defs/ImageRunFacet"
+    }
+  }
+}
