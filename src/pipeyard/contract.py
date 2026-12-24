@@ -16,6 +16,15 @@ ORG_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 RUN_ID_RE = re.compile(r"^[0-9]{8}t[0-9]{6}z-[0-9a-f]{8}$")
 PIPELINE_NAME = r"^[a-z][a-z0-9-]{0,62}$"
 DATASET_NAME = r"^[a-z][a-z0-9_]{0,62}$"
+IMAGE = r"^\S+$"
+# What each pattern means, in words. People are shown this, never the pattern itself.
+PLAIN_PATTERNS: dict[str, str] = {
+    PIPELINE_NAME: "must be lowercase letters, digits and dashes, starting with a letter "
+    "(63 characters at most)",
+    DATASET_NAME: "must be lowercase letters, digits and underscores, starting with a letter "
+    "(63 characters at most)",
+    IMAGE: "must not contain spaces",
+}
 MANIFEST_FILE = "_manifest.json"
 
 # Fargate task sizes: cpu units -> allowed memory (MiB). Enforced locally too, so a
@@ -45,22 +54,36 @@ class DatasetRef(_Strict):
     dataset: str = Field(pattern=DATASET_NAME)
 
 
-def _check_size(cpu: int, memory: int) -> None:
+def _size_problem(cpu: int, memory: int) -> str | None:
     if cpu not in FARGATE_SIZES:
-        raise ValueError(f"cpu must be one of {sorted(FARGATE_SIZES)} (Fargate CPU units)")
+        sizes = ", ".join(str(c) for c in sorted(FARGATE_SIZES))
+        return f"cpu must be one of {sizes} (Fargate CPU units)"
     if memory not in FARGATE_SIZES[cpu]:
         allowed = FARGATE_SIZES[cpu]
-        raise ValueError(
+        return (
             f"memory {memory} is not valid for cpu {cpu}: use "
             f"{allowed.start}-{allowed.stop - 1} MiB in steps of {allowed.step}"
         )
+    return None
+
+
+def _check_size(cpu: int, memory: int) -> None:
+    if problem := _size_problem(cpu, memory):
+        raise ValueError(problem)
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+DUPLICATE_REPORTS = "report names must be unique"
 
 
 class Report(_Strict):
     """A report is a web app in a container. pipeyard starts it on demand and proxies to it."""
 
     name: str = Field(min_length=1, max_length=80)
-    image: str = Field(pattern=r"^\S+$", max_length=255)
+    image: str = Field(pattern=IMAGE, max_length=255)
     dataset: str = Field(pattern=DATASET_NAME)
     cpu: int = 256
     memory: int = 512
@@ -72,7 +95,7 @@ class Report(_Strict):
 
     @property
     def slug(self) -> str:
-        return re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")
+        return _slug(self.name)
 
     @field_validator("name")
     @classmethod
@@ -89,7 +112,7 @@ class Report(_Strict):
 
 class PipelineSpec(_Strict):
     name: str = Field(pattern=PIPELINE_NAME)
-    image: str = Field(pattern=r"^\S+$", max_length=255)
+    image: str = Field(pattern=IMAGE, max_length=255)
     cpu: int = 256
     memory: int = 512
     # Run credentials last 3600s from the trigger; leave room for the task to start.
@@ -103,7 +126,7 @@ class PipelineSpec(_Strict):
         _check_size(self.cpu, self.memory)
         slugs = [r.slug for r in self.reports]
         if len(slugs) != len(set(slugs)):
-            raise ValueError("report names must be unique")
+            raise ValueError(DUPLICATE_REPORTS)
         return self
 
     @property
@@ -161,12 +184,86 @@ class ReportApp(BaseModel):
     error: str | None = None
 
 
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _plain(err: dict) -> str:
+    """One pydantic error in plain words. No pattern or library wording reaches a person."""
+    kind, ctx = err["type"], err.get("ctx") or {}
+    if kind == "value_error":
+        return err["msg"].removeprefix("Value error, ")
+    if kind == "missing":
+        return "is required"
+    if kind == "extra_forbidden":
+        return "is not a setting pipeyard knows; check the spelling"
+    if kind == "string_pattern_mismatch":
+        return PLAIN_PATTERNS.get(ctx.get("pattern", ""), "is not in the expected format")
+    if kind == "literal_error":
+        return f"must be {ctx['expected']}"
+    if kind in ("greater_than_equal", "less_than_equal"):
+        bound = ctx["ge"] if kind == "greater_than_equal" else ctx["le"]
+        return f"must be {bound} or {'more' if kind == 'greater_than_equal' else 'less'}"
+    if kind in ("too_short", "too_long"):
+        limit = ctx["min_length"] if kind == "too_short" else ctx["max_length"]
+        had = _plural(ctx["actual_length"], "entry").replace("entrys", "entries")
+        most = "at least" if kind == "too_short" else "at most"
+        return f"needs {most} {limit}, but has {had}"
+    if kind in ("string_too_short", "string_too_long"):
+        limit = ctx["min_length"] if kind == "string_too_short" else ctx["max_length"]
+        return f"must be {'at least' if kind == 'string_too_short' else 'at most'} " + _plural(
+            limit, "character"
+        )
+    if kind.startswith("int_"):
+        return "must be a whole number"
+    if kind.startswith("string_"):
+        return "must be text"
+    if kind.startswith("list_"):
+        return "must be a list"
+    if kind.startswith(("dict_", "model_")):
+        return "must be a mapping of settings, like `name: value`"
+    if kind.startswith(("datetime_", "date_")):
+        return "must be a date and time, like 2026-01-31T09:00:00Z"
+    if kind.startswith("bool_"):
+        return "must be true or false"
+    return err["msg"]
+
+
 def _messages(e: ValidationError) -> list[str]:
     out = []
     for err in e.errors():
         loc = ".".join(str(p) for p in err["loc"])
-        msg = err["msg"].removeprefix("Value error, ")
-        out.append(f"{loc}: {msg}" if loc else msg)
+        out.append(f"{loc}: {_plain(err)}" if loc else _plain(err))
+    return out
+
+
+def _combination_problems(data: dict) -> list[str]:
+    """Checks across settings, made on the raw YAML.
+
+    The models make these checks too, but only once every single setting is valid, which
+    would have people fix their file in two rounds. This lets one answer list everything.
+    """
+
+    def whole(value: object, default: int) -> int | None:
+        value = default if value is None else value
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    def size(d: dict, where: str) -> list[str]:
+        cpu, memory = whole(d.get("cpu"), 256), whole(d.get("memory"), 512)
+        problem = None if cpu is None or memory is None else _size_problem(cpu, memory)
+        return [where + problem] if problem else []
+
+    out = size(data, "")
+    reports = data.get("reports")
+    reports = reports if isinstance(reports, list) else []
+    for i, report in enumerate(reports):
+        if isinstance(report, dict):
+            out += size(report, f"reports.{i}: ")
+    slugs = [
+        _slug(r["name"]) for r in reports if isinstance(r, dict) and isinstance(r.get("name"), str)
+    ]
+    if len(slugs) != len(set(slugs)):
+        out.append(DUPLICATE_REPORTS)
     return out
 
 
@@ -180,7 +277,9 @@ def parse_pipeline(text: str) -> PipelineSpec:
     try:
         return PipelineSpec.model_validate(data)
     except ValidationError as e:
-        raise ContractError(_messages(e)) from e
+        messages = _messages(e)
+        messages += [p for p in _combination_problems(data) if p not in messages]
+        raise ContractError(messages) from e
 
 
 def parse_manifest(text: str, *, dataset: str, run_id: str) -> Manifest:

@@ -226,7 +226,7 @@ INVALID = [
     ({"table": [{"type": "sql", "query": "SELECT {property} FROM {object}", "mustBe": 0}]},
      "{property} only means something on a property"),
     ({"table": [{"type": "sql", "query": "SELECT 1"}]}, "needs a comparison"),
-    ({"table": [{"type": "nonsense", "mustBe": 0}]}, "type: Input should be 'text', 'library', 'sql' or 'custom'"),
+    ({"table": [{"type": "nonsense", "mustBe": 0}]}, "type: must be 'text', 'library', 'sql' or 'custom'"),
 ]  # fmt: skip
 
 

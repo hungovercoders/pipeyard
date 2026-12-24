@@ -18,7 +18,10 @@ import duckdb
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .contract import ContractError, _messages
+from .contract import PLAIN_PATTERNS, ContractError, _messages
+
+API_VERSION = r"^v3\.\d+\.\d+$"
+PLAIN_PATTERNS[API_VERSION] = "must be an ODCS v3 version, like v3.2.0"
 
 LogicalType = Literal[
     "string", "date", "timestamp", "time", "number", "integer", "object", "array", "boolean",
@@ -105,7 +108,7 @@ class SchemaObject(_Lenient):
 
 
 class DataContract(_Lenient):
-    apiVersion: str = Field(pattern=r"^v3\.\d+\.\d+$")
+    apiVersion: str = Field(pattern=API_VERSION)
     kind: Literal["DataContract"]
     id: str = Field(min_length=1)
     version: str = Field(min_length=1)

@@ -121,7 +121,7 @@ def test_register_form(client, example_yaml):
 
     bad = post("name: Bad Name\nimage: i\noutputs: []")
     assert bad.status_code == 422
-    assert "name: String should match" in bad.text and "outputs: List should have" in bad.text
+    assert "name: must be lowercase letters" in bad.text and "outputs: needs at least 1" in bad.text
     assert "name: Bad Name" in bad.text  # what was typed is kept
     assert client.get("/api/pipelines").json() == []
 
