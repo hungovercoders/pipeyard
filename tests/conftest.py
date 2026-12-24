@@ -61,6 +61,7 @@ class FakeRunner:
     def __init__(self, storage: Storage):
         self.storage = storage
         self.behaviour = "ok"
+        self.skip: set[str] = set()  # datasets a run "forgets" to write
         self.started: list[dict] = []
         self.states: dict[str, RunState] = {}
         self.cleaned: list[str] = []
@@ -88,37 +89,46 @@ class FakeRunner:
         if self.behaviour == "exit1":
             self.states[run_id] = RunState(False, 1, "Traceback: boom")
             return run_id
-        path = f"/tmp/{uuid.uuid4().hex}.parquet"  # noqa: S108
-        duckdb.sql(
-            "select (timestamp '2026-01-01' + to_days((i % 3)::int)) as ts, "
-            f"{'nullif(i, 7)' if self.behaviour == 'nulls' else 'i'}::double as amount, "
-            f"'{org_id}' as owner from range(30) t(i)"
-        ).write_parquet(path)
-        self.storage.s3.upload_file(path, self.storage.bucket, prefix + "part-0.parquet")
-        Path(path).unlink()
-        manifest = {
-            "dataset": dataset,
-            "run_id": run_id,
-            "row_count": 30,
-            "schema": [
-                {"name": "ts", "type": "TIMESTAMP"},
-                {"name": "amount", "type": "DOUBLE"},
-                {"name": "owner", "type": "VARCHAR"},
-            ],
-            "created_at": datetime.now(UTC).isoformat(),
-        }
-        if self.behaviour == "bad_manifest":
-            manifest["run_id"] = "someone-elses-run"
-        if self.behaviour == "junk_manifest":
-            self.storage.s3.put_object(
-                Bucket=self.storage.bucket, Key=prefix + contract.MANIFEST_FILE, Body=b"{not json"
-            )
-        elif self.behaviour != "no_manifest":
-            self.storage.s3.upload_fileobj(
-                io.BytesIO(json.dumps(manifest).encode()),
-                self.storage.bucket,
-                prefix + contract.MANIFEST_FILE,
-            )
+        # Every dataset the run was told to write, as a real container would find them.
+        prefixes = [v.split("/", 3)[3] for k, v in env.items() if k.startswith("OUTPUT_URI_")]
+        assert prefixes[0] == prefix
+        for prefix in prefixes:
+            dataset = prefix.split("/")[3]
+            if dataset in self.skip:
+                continue
+            path = f"/tmp/{uuid.uuid4().hex}.parquet"  # noqa: S108
+            duckdb.sql(
+                "select (timestamp '2026-01-01' + to_days((i % 3)::int)) as ts, "
+                f"{'nullif(i, 7)' if self.behaviour == 'nulls' else 'i'}::double as amount, "
+                f"'{org_id}' as owner from range(30) t(i)"
+            ).write_parquet(path)
+            self.storage.s3.upload_file(path, self.storage.bucket, prefix + "part-0.parquet")
+            Path(path).unlink()
+            manifest = {
+                "dataset": dataset,
+                "run_id": run_id,
+                "row_count": 30,
+                "schema": [
+                    {"name": "ts", "type": "TIMESTAMP"},
+                    {"name": "amount", "type": "DOUBLE"},
+                    {"name": "owner", "type": "VARCHAR"},
+                ],
+                "created_at": datetime.now(UTC).isoformat(),
+            }
+            if self.behaviour == "bad_manifest":
+                manifest["run_id"] = "someone-elses-run"
+            if self.behaviour == "junk_manifest":
+                self.storage.s3.put_object(
+                    Bucket=self.storage.bucket,
+                    Key=prefix + contract.MANIFEST_FILE,
+                    Body=b"{not json",
+                )
+            elif self.behaviour != "no_manifest":
+                self.storage.s3.upload_fileobj(
+                    io.BytesIO(json.dumps(manifest).encode()),
+                    self.storage.bucket,
+                    prefix + contract.MANIFEST_FILE,
+                )
         code = 1 if self.behaviour == "exit1_after_manifest" else 0
         self.states[run_id] = RunState(False, code, image_digest=DIGEST)
         return run_id
@@ -155,6 +165,9 @@ def settings() -> Settings:
         mode="local",
         bucket=f"pipeyard-test-{uuid.uuid4().hex[:10]}",
         dev_secret="a-secret-for-the-tests-and-nothing-else",
+        # Tests change run records behind the app's back, as nothing does in real use, so
+        # here every list reads every key. tests/test_many_runs.py covers the usual way.
+        run_relist_seconds=0,
     )
 
 

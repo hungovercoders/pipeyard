@@ -237,8 +237,6 @@ v0 is deliberately small. These are known gaps, not oversights:
 
 - Reports that stay up longer than 50 minutes at a stretch (they restart when reopened)
 - Built-in SQL or chart reports: a report is always your own container
-- Data contract service levels (freshness and the like), and rules across more than one run
-- More than one output dataset, or more than one input, per pipeline
 - A multi-org admin UI and org onboarding
 - Billing and metering
 - Image signature checks. Runs record the digest of the image that ran, but nothing verifies who built it.

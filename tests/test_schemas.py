@@ -31,7 +31,7 @@ def test_pipeline_schema_says_what_registration_enforces():
     props = schema["properties"]
     assert props["name"]["pattern"] == contract.PIPELINE_NAME
     assert (props["timeout_seconds"]["minimum"], props["timeout_seconds"]["maximum"]) == (1, 3000)
-    assert (props["outputs"]["minItems"], props["outputs"]["maxItems"]) == (1, 1)
+    assert (props["outputs"]["minItems"], props["outputs"]["maxItems"]) == (1, 20)
     assert all("description" in p for p in props.values())
     report = schema["$defs"]["Report"]
     assert report["required"] == ["name", "image", "dataset"]

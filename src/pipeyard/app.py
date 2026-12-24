@@ -48,6 +48,7 @@ from .lineage import (
 )
 from .runner import TIMEOUT_EXIT_CODE, Job, Runner, make_runner
 from .storage import Storage, org_credentials
+from .storage import listed as listed_run
 
 PipelineName = Annotated[str, Path(pattern=contract.PIPELINE_NAME)]
 DatasetName = Annotated[str, Path(pattern=contract.DATASET_NAME)]
@@ -448,7 +449,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
                 return datacontract.check_all(dc, dataset, out)
             others = tuple(
                 r["run_id"]
-                for r in storage.list_runs(org_id)
+                for r in query.by_dataset(storage.list_runs(org_id))
                 if r["dataset"] == dataset and r["status"] == "succeeded" and r["run_id"] != run_id
             )
             with query.RunOutput(settings, org_id, dataset, run_id, also=others) as whole:
@@ -501,9 +502,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         dc = load_data_contract(org_id, dataset)
         if dc is None:
             raise HTTPException(404, f"dataset '{dataset}' has no data contract")
-        committed = [
-            r for r in list_runs(org_id) if r["dataset"] == dataset and r["status"] == "succeeded"
-        ]
+        committed = [r for r in dataset_runs(org_id, dataset) if r["status"] == "succeeded"]
         results = []
         for r in committed[:RECHECK_RUNS]:
             try:
@@ -530,25 +529,37 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             "runs": results,
         }
 
-    def contract_problem(run: RunRecord) -> tuple[str | None, list[dict]]:
-        """If the run's dataset has a data contract, check what the run wrote against it.
+    def contract_problem(run: RunRecord) -> tuple[str | None, dict[str, list[dict]]]:
+        """Check what the run wrote against the data contract of each dataset that has one.
 
-        Returns the problem, if any, and every test that was made, for the lineage event.
+        Returns the problem, if any, and every test that was made on each dataset, for the
+        lineage event. A run that writes several datasets fails if any of them fails.
         """
-        dc = load_data_contract(run.org_id, run.dataset)
-        if dc is None:
-            return None, []
-        run.contract_version = dc.version
-        try:
-            problems, warnings, assertions = check_run(dc, run.org_id, run.dataset, run.run_id)
-        except query.duckdb.Error as e:
-            problem = str(e).splitlines()[0]
-            return f"could not check the run against its data contract: {problem}", []
-        run.warnings = "\n".join(f"- {w}" for w in warnings) or None
-        if not problems:
-            return None, assertions
-        listed = "\n".join(f"- {p}" for p in problems)
-        return f"data contract {dc.label} is not met:\n{listed}", assertions
+        failures, noted, tests = [], [], {}
+        several = len(run.written) > 1
+        for output in run.written:
+            dc = load_data_contract(run.org_id, output.dataset)
+            if dc is None:
+                continue
+            output.contract_version = dc.version
+            where = f"{output.dataset}: " if several else ""
+            try:
+                problems, warnings, tests[output.dataset] = check_run(
+                    dc, run.org_id, output.dataset, run.run_id
+                )
+            except query.duckdb.Error as e:
+                problem = str(e).splitlines()[0]
+                failures.append(
+                    f"{where}could not check the run against its data contract: {problem}"
+                )
+                continue
+            noted += [f"- {where}{w}" for w in warnings]
+            if problems:
+                found = "\n".join(f"- {p}" for p in problems)
+                failures.append(f"{where}data contract {dc.label} is not met:\n{found}")
+        run.contract_version = run.written[0].contract_version
+        run.warnings = "\n".join(noted) or None
+        return "\n".join(failures) or None, tests
 
     # --- lineage (OpenLineage) ---------------------------------------------------------
 
@@ -567,7 +578,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             job_type=PIPELINE_JOB,
             when=run.started_at,
             inputs=run_inputs(run.org_id, spec),
-            outputs=[lineage.dataset(run.org_id, run.dataset)],
+            outputs=[lineage.dataset(run.org_id, o.dataset) for o in run.written],
             run_facets=(
                 {"nominalTime": nominal_time_facet(run.scheduled_for)} if run.scheduled_for else {}
             ),
@@ -575,14 +586,22 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         lineage.emit(run.org_id, run.run_id, event)
 
     def emit_run_end(
-        run: RunRecord, columns: list[dict], assertions: list[dict] | None = None
+        run: RunRecord,
+        columns: dict[str, list[dict]],
+        assertions: dict[str, list[dict]] | None = None,
     ) -> None:
+        """``columns`` and ``assertions`` are by dataset: what was declared, what was tested."""
         ok = run.status == "succeeded"
-        facets = {"schema": schema_facet(columns)} if ok and columns else {}
-        output_facets = {"outputStatistics": statistics_facet(run.row_count)} if ok else {}
-        if assertions:  # on a failed run too: which tests failed is the point
-            output_facets["dataQualityAssertions"] = assertions_facet(assertions)
-        extra = {"outputFacets": output_facets} if output_facets else {}
+        outputs = []
+        for o in run.written:
+            declared = columns.get(o.dataset)
+            facets = {"schema": schema_facet(declared)} if ok and declared else {}
+            output_facets = {"outputStatistics": statistics_facet(o.row_count)} if ok else {}
+            tested = (assertions or {}).get(o.dataset)
+            if tested:  # on a failed run too: which tests failed is the point
+                output_facets["dataQualityAssertions"] = assertions_facet(tested)
+            extra = {"outputFacets": output_facets} if output_facets else {}
+            outputs.append(lineage.dataset(run.org_id, o.dataset, facets, **extra))
         run_facets = {} if ok else {"errorMessage": error_facet(run.error or "failed")}
         if run.image:
             run_facets["pipeyard_image"] = image_facet(run.image, run.image_digest)
@@ -594,7 +613,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             job_type=PIPELINE_JOB,
             when=run.finished_at,
             inputs=run_inputs(run.org_id, storage.get_pipeline(run.org_id, run.pipeline)),
-            outputs=[lineage.dataset(run.org_id, run.dataset, facets, **extra)],
+            outputs=outputs,
             run_facets=run_facets,
         )
         lineage.emit(run.org_id, run.run_id, event)
@@ -652,8 +671,10 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         state = runner.poll(run.handle)
         if state.running:
             return run
-        columns: list[dict] = []  # what the run declared it wrote, for its lineage event
-        assertions: list[dict] = []  # the data contract tests made on it, likewise
+        if not run.outputs:  # started before a run could write several datasets
+            run.outputs = run.written
+        columns: dict[str, list[dict]] = {}  # what the run declared it wrote, by dataset
+        assertions: dict[str, list[dict]] = {}  # the data contract tests made, likewise
         if state.gone:
             # Another request may have settled this run and cleaned up in the meantime.
             latest = storage.get_run(run.org_id, run.run_id)
@@ -666,19 +687,30 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             # Exit 0, or the runner has forgotten the container (ECS drops stopped tasks
             # after about an hour): either way the output in S3 decides.
             ended = state.detail if state.gone else "container exited 0"
-            text = storage.get_manifest_text(run.org_id, run.dataset, run.run_id)
-            if text is None:
-                error = f"{ended} but wrote no {contract.MANIFEST_FILE}"
-            elif not storage.has_parquet(run.org_id, run.dataset, run.run_id):
-                error = f"{ended} but wrote no .parquet files"
-            else:
-                try:
-                    manifest = contract.parse_manifest(text, dataset=run.dataset, run_id=run.run_id)
-                    run.row_count = manifest.row_count
-                    columns = [c.model_dump() for c in manifest.schema_]
+            several = len(run.written) > 1
+            try:
+                for output in run.written:
+                    what = f" for {output.dataset}" if several else ""
+                    text = storage.get_manifest_text(run.org_id, output.dataset, run.run_id)
+                    if text is None:
+                        error = f"{ended} but wrote no {contract.MANIFEST_FILE}{what}"
+                    elif not storage.has_parquet(run.org_id, output.dataset, run.run_id):
+                        error = f"{ended} but wrote no .parquet files{what}"
+                    if error:
+                        break
+                    manifest = contract.parse_manifest(
+                        text, dataset=output.dataset, run_id=run.run_id
+                    )
+                    output.row_count = manifest.row_count
+                    columns[output.dataset] = [c.model_dump() for c in manifest.schema_]
+                if not error:
+                    run.row_count = sum(o.row_count for o in run.written)
                     error, assertions = contract_problem(run)
-                except ContractError as e:
-                    error = str(e)
+            except ContractError as e:
+                error = str(e)
+            if run.row_count is None:  # not everything was written: nothing is counted
+                for output in run.written:
+                    output.row_count = None
         elif state.exit_code is None:
             error = f"container did not run: {state.detail or 'unknown reason'}"
         else:
@@ -694,7 +726,9 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         if error:
             # Report apps read the dataset's files directly, so a failed run must not leave
             # any behind: after this, a run= directory with a manifest is always a good one.
-            storage.delete_output(run.org_id, run.dataset, run.run_id)
+            # A run that writes several datasets is all or nothing: none of them keeps a part.
+            for output in run.written:
+                storage.delete_output(run.org_id, output.dataset, run.run_id)
         try:  # keep what it printed: the container is about to be removed
             output = runner.logs(run.handle, LOG_LINES)
             if output:
@@ -743,7 +777,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         runs = storage.list_runs(org_id, pipeline)
         gone = expired(runs, spec.retention, datetime.now(UTC))
         for r in gone:
-            storage.delete_run(org_id, r["dataset"], r["run_id"])
+            storage.delete_run(org_id, [o["dataset"] for o in r["outputs"]], r["run_id"])
         return [r["run_id"] for r in gone]
 
     def delete_run(org_id: str, run_id: str) -> None:
@@ -752,11 +786,11 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             raise HTTPException(404, f"run '{run_id}' not found")
         if reconcile(run).status == "running":
             raise HTTPException(409, f"run '{run_id}' is still running")
-        storage.delete_run(org_id, run.dataset, run_id)
+        storage.delete_run(org_id, [o.dataset for o in run.written], run_id)
 
     def delete_dataset(org_id: str, dataset: str) -> int:
         """Remove a dataset: every run that wrote it, its files and its data contract."""
-        runs = [r for r in list_runs(org_id) if r["dataset"] == dataset]
+        runs = dataset_runs(org_id, dataset)
         has_contract = storage.get_data_contract(org_id, dataset) is not None
         history = storage.list_contract_history(org_id, dataset)
         if not runs and not has_contract and not history:
@@ -764,7 +798,19 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         if any(r["status"] == "running" for r in runs):
             raise HTTPException(409, f"a run is still writing to '{dataset}'")
         for r in runs:
-            storage.delete_run(org_id, dataset, r["run_id"])
+            if len(r["outputs"]) == 1:
+                storage.delete_run(org_id, [dataset], r["run_id"])
+                continue
+            # The run wrote other datasets too. Those stay, and so does the run: it only
+            # stops counting this one.
+            run = storage.get_run(org_id, r["run_id"])
+            if run is not None:
+                run.outputs = [o for o in run.outputs if o.dataset != dataset]
+                run.dataset = run.outputs[0].dataset
+                run.contract_version = run.outputs[0].contract_version
+                if run.status == "succeeded":
+                    run.row_count = sum(o.row_count or 0 for o in run.outputs)
+                storage.put_run(run)
         storage.delete_dataset_files(org_id, dataset)
         if has_contract:
             storage.delete_data_contract(org_id, dataset)
@@ -813,7 +859,9 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 
     def list_datasets(org_id: str) -> list[dict]:
         """Datasets with succeeded runs, plus any that so far only have a contract."""
-        listed = {d["dataset"]: d for d in query.list_datasets(settings, org_id, list_runs(org_id))}
+        listed = {
+            d["dataset"]: d for d in query.list_datasets(settings, org_id, dataset_runs(org_id))
+        }
         for name in storage.list_data_contracts(org_id):
             entry = listed.setdefault(
                 name,
@@ -866,9 +914,13 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             if r["status"] == "running":
                 record = storage.get_run(org_id, r["run_id"])
                 if record is not None:
-                    settled = reconcile(record).model_dump()
-                    runs[i] = {k: settled[k] for k in r}
+                    runs[i] = listed_run(reconcile(record))
         return runs
+
+    def dataset_runs(org_id: str, dataset: str | None = None) -> list[dict]:
+        """Runs as one dataset sees them: once per dataset written, with its own row count."""
+        runs = query.by_dataset(list_runs(org_id))
+        return runs if dataset is None else [r for r in runs if r["dataset"] == dataset]
 
     def runs_after(runs: list[dict], before: str | None) -> list[dict]:
         """The runs older than the one named, which is how a list is paged through."""
@@ -916,6 +968,16 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         dataset = spec.output_dataset
         output_uri = storage.uri(contract.output_prefix(org_id, dataset, run_id))
         env = {"RUN_ID": run_id, "OUTPUT_URI": output_uri, **container_env(org_id)}
+        # One variable per dataset as well, so a container with several is told which is
+        # which. OUTPUT_URI and INPUT_URI stay, and mean the first of each.
+        for name in spec.output_datasets:
+            env[contract.uri_variable("OUTPUT", name)] = storage.uri(
+                contract.output_prefix(org_id, name, run_id)
+            )
+        for i in spec.inputs:
+            env[contract.uri_variable("INPUT", i.dataset)] = storage.uri(
+                contract.dataset_prefix(org_id, i.dataset)
+            )
         if spec.inputs:
             env["INPUT_URI"] = storage.uri(contract.dataset_prefix(org_id, spec.inputs[0].dataset))
         run = RunRecord(
@@ -929,6 +991,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             output_uri=output_uri,
             image=spec.image,
             scheduled_for=scheduled_for,
+            outputs=[contract.RunOutput(dataset=name) for name in spec.output_datasets],
         )
         try:
             job = Job(spec.name, spec.image, spec.cpu, spec.memory, spec.timeout_seconds)
@@ -942,7 +1005,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         storage.put_run(run)
         emit_run_start(run, spec)
         if run.status == "failed":
-            emit_run_end(run, [])
+            emit_run_end(run, {})
         return run
 
     # --- schedules --------------------------------------------------------------------
@@ -1330,7 +1393,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 
     def dataset_lineage(org_id: str, dataset: str, specs: list[PipelineSpec]) -> dict:
         """Who writes a dataset and who reads it, from what the org's pipelines declare."""
-        writers = [{"pipeline": s.name} for s in specs if s.output_dataset == dataset]
+        writers = [{"pipeline": s.name} for s in specs if dataset in s.output_datasets]
         readers = [
             {"kind": "pipeline", "pipeline": s.name}
             for s in specs
@@ -1343,6 +1406,15 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             if r.dataset == dataset
         ]
         return {"dataset": dataset, "written_by": writers, "read_by": readers}
+
+    def pipeline_flow(org_id: str, spec: PipelineSpec) -> dict:
+        """What reads any of the datasets a pipeline writes, each reader once."""
+        specs, readers = storage.list_pipelines(org_id), []
+        for name in spec.output_datasets:
+            for reader in dataset_lineage(org_id, name, specs)["read_by"]:
+                if reader not in readers:
+                    readers.append(reader)
+        return {"read_by": readers}
 
     def org_lineage(org_id: str) -> dict:
         """The org's whole lineage: declared by its pipelines, checked against their last runs."""
@@ -1527,7 +1599,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
             if spec.schedule
             else None,
             reports=[report_view(spec, r, report_app(org_id, name, r.slug)) for r in spec.reports],
-            flow=dataset_lineage(org_id, spec.output_dataset, storage.list_pipelines(org_id)),
+            flow=pipeline_flow(org_id, spec),
         )
 
     @app.get("/pipelines/{name}/runs", response_class=HTMLResponse)
@@ -1578,7 +1650,8 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
     def ui_datasets(request: Request, org_id: Org):
         producers: dict[str, list[PipelineSpec]] = {}
         for spec in storage.list_pipelines(org_id):
-            producers.setdefault(spec.output_dataset, []).append(spec)
+            for name in spec.output_datasets:
+                producers.setdefault(name, []).append(spec)
         return page(
             request,
             "datasets.html",
@@ -1593,7 +1666,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         entry = next((d for d in list_datasets(org_id) if d["dataset"] == dataset), None)
         if entry is None:
             raise HTTPException(404, f"dataset '{dataset}' not found")
-        runs = [r for r in list_runs(org_id) if r["dataset"] == dataset]
+        runs = dataset_runs(org_id, dataset)
         latest: dict[str, dict] = {}
         for run in runs:
             latest.setdefault(run["pipeline"], run)
@@ -1615,7 +1688,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
         current = storage.get_data_contract(org_id, dataset)
         text = contract_copy(org_id, dataset, saved) if saved else current
         if text is None:  # offer a first draft written from what the dataset contains
-            listed = query.list_datasets(settings, org_id, list_runs(org_id))
+            listed = query.list_datasets(settings, org_id, dataset_runs(org_id))
             observed = next((d["schema"] for d in listed if d["dataset"] == dataset), [])
             text = datacontract.starter(dataset, observed)
         return page(

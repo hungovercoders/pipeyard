@@ -13,7 +13,7 @@
 {{ r.warnings }}</div>{% endif %}</td>
       <td>{{ r.started_at.strftime("%Y-%m-%d %H:%M:%S") }}</td>
       <td class="num">{% if r.finished_at %}{{ (r.finished_at - r.started_at).total_seconds() | round(1) }} s{% else %}–{% endif %}</td>
-      <td class="num">{{ "{:,}".format(r.row_count) if r.row_count is not none else "–" }}</td>
+      <td class="num">{{ "{:,}".format(r.row_count) if r.row_count is not none else "–" }}{% if r.outputs | length > 1 and r.status == "succeeded" %}{% for o in r.outputs %}<div class="err">{{ o.dataset }} {{ "{:,}".format(o.row_count or 0) }}</div>{% endfor %}{% endif %}</td>
       <td class="num"><a class="logs" href="/runs/{{ r.run_id }}/logs" target="_blank" rel="noopener">Logs</a>
         {% if r.status != "running" and can_edit %}<button class="link danger" hx-post="/pipelines/{{ spec.name }}/runs/{{ r.run_id }}/delete{% if before %}?before={{ before }}{% endif %}" hx-target="#runs" hx-swap="outerHTML"
         hx-confirm="Delete run {{ r.run_id }}{% if r.status == "succeeded" %} and the {{ "{:,}".format(r.row_count or 0) }} rows it wrote{% endif %}?">Delete</button>{% endif %}</td>

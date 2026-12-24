@@ -235,10 +235,13 @@ class PipelineSpec(_Strict):
         default=600, ge=1, le=3000, description="The run is stopped after this many seconds."
     )
     inputs: list[DatasetRef] = Field(
-        default_factory=list, max_length=1, description="The dataset the run reads, if any."
+        default_factory=list, max_length=20, description="The datasets the run reads, if any."
     )
     outputs: list[DatasetRef] = Field(
-        min_length=1, max_length=1, description="The dataset the run writes. Exactly one."
+        min_length=1,
+        max_length=20,
+        description="The datasets the run writes. At least one. A run succeeds only if it "
+        "writes every one of them.",
     )
     reports: list[Report] = Field(
         default_factory=list, description="Web apps in containers that show the dataset."
@@ -266,11 +269,21 @@ class PipelineSpec(_Strict):
         slugs = [r.slug for r in self.reports]
         if len(slugs) != len(set(slugs)):
             raise ValueError(DUPLICATE_REPORTS)
+        for what, refs in (("inputs", self.inputs), ("outputs", self.outputs)):
+            names = [r.dataset for r in refs]
+            twice = sorted({n for n in names if names.count(n) > 1})
+            if twice:
+                raise ValueError(f"{what}: {', '.join(twice)} is listed more than once")
         return self
 
     @property
     def output_dataset(self) -> str:
+        """The first output: the one ``OUTPUT_URI`` points at."""
         return self.outputs[0].dataset
+
+    @property
+    def output_datasets(self) -> list[str]:
+        return [o.dataset for o in self.outputs]
 
     def report(self, slug: str) -> Report | None:
         return next((r for r in self.reports if r.slug == slug), None)
@@ -287,6 +300,19 @@ class Manifest(_Strict):
     row_count: int = Field(ge=0)
     schema_: list[Column] = Field(alias="schema", min_length=1)
     created_at: datetime
+
+
+def uri_variable(kind: str, dataset: str) -> str:
+    """The environment variable that carries one dataset's location: OUTPUT_URI_ORDERS."""
+    return f"{kind}_URI_{dataset.upper()}"
+
+
+class RunOutput(BaseModel):
+    """One of the datasets a run writes, and what became of it."""
+
+    dataset: str
+    row_count: int | None = None
+    contract_version: str | None = None  # the data contract version it was checked against
 
 
 class RunRecord(BaseModel):
@@ -307,6 +333,16 @@ class RunRecord(BaseModel):
     contract_version: str | None = None  # the data contract version it was checked against
     warnings: str | None = None  # contract rules of severity warning/info that were not met
     scheduled_for: datetime | None = None  # the scheduled time this run is for; None if asked for
+    # Every dataset the run writes. ``dataset`` is the first of them, ``row_count`` their
+    # total. Records from before runs could write several have none: see ``written``.
+    outputs: list[RunOutput] = []
+
+    @property
+    def written(self) -> list[RunOutput]:
+        if self.outputs:
+            return self.outputs
+        return [RunOutput(dataset=self.dataset, row_count=self.row_count,
+                          contract_version=self.contract_version)]  # fmt: skip
 
 
 class ReportApp(BaseModel):

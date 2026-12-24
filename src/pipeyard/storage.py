@@ -72,14 +72,16 @@ def org_credentials(
 log = logging.getLogger("pipeyard.storage")
 
 
-def _listed(run: contract.RunRecord) -> dict:
-    return run.model_dump(include=set(RUN_FIELDS))
+def listed(run: contract.RunRecord) -> dict:
+    shown = run.model_dump(include=set(RUN_FIELDS))
+    shown["outputs"] = [o.model_dump() for o in run.written]  # older records have none saved
+    return shown
 
 
 # What a run looks like in a list: its record without the parts only the runner needs.
 RUN_FIELDS = (
     "run_id", "pipeline", "dataset", "status", "started_at", "finished_at", "row_count",
-    "error", "warnings", "image", "image_digest", "contract_version", "scheduled_for",
+    "error", "warnings", "image", "image_digest", "contract_version", "scheduled_for", "outputs",
 )  # fmt: skip
 
 
@@ -227,7 +229,7 @@ class Storage:
         index = self._runs.get(run.org_id)
         if index is not None:  # our own change shows at once, without asking S3
             with index.lock:
-                index.runs[run.run_id] = _listed(run)
+                index.runs[run.run_id] = listed(run)
                 index.etags[run.run_id] = None  # unknown: read again when next listed
                 index.ordered = None
 
@@ -280,7 +282,7 @@ class Storage:
             try:
                 text = self._get(org_id, contract.run_key(org_id, run_id))
                 return (
-                    None if text is None else _listed(contract.RunRecord.model_validate_json(text))
+                    None if text is None else listed(contract.RunRecord.model_validate_json(text))
                 )
             except ValueError:  # not a run record: leave it out rather than break every page
                 log.warning("org %s: the record of run %s cannot be read", org_id, run_id)
@@ -341,13 +343,14 @@ class Storage:
         """Remove what a failed run left behind, so readers of the dataset never see it."""
         self._delete_prefix(org_id, contract.output_prefix(org_id, dataset, run_id))
 
-    def delete_run(self, org_id: str, dataset: str, run_id: str) -> None:
+    def delete_run(self, org_id: str, datasets: list[str], run_id: str) -> None:
         """Remove a run entirely: its data, its lineage events, and last its record.
 
         The record goes last. Until then the run is still listed, so a delete that stops
         half way can be repeated; and once it has gone nothing counts its data.
         """
-        self.delete_output(org_id, dataset, run_id)
+        for dataset in datasets:
+            self.delete_output(org_id, dataset, run_id)
         self._delete_prefix(org_id, contract.lineage_prefix(org_id, run_id))
         s3 = self._s3(org_id)
         s3.delete_object(Bucket=self.bucket, Key=contract.run_log_key(org_id, run_id))

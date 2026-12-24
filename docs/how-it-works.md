@@ -199,7 +199,7 @@ Everything the UI does is available as JSON. Send `Authorization: Bearer <token>
 | `DELETE /api/pipelines/{name}` | Remove a pipeline and stop its reports. Its runs and dataset stay. 409 while a run is in progress. |
 | `POST /api/pipelines/{name}/runs` | Trigger a run. Returns the run record. |
 | `GET /api/pipelines/{name}/runs` | A pipeline's runs, newest first, 100 at a time. `?limit=` changes that (up to 1000). For the next page pass the last run's id as `?before=`; fewer runs than the limit means there are no more. |
-| `GET /api/runs/{run_id}` | One run. Poll this until `status` is no longer `running`. |
+| `GET /api/runs/{run_id}` | One run. Poll this until `status` is no longer `running`. `outputs` lists each dataset it wrote with its row count; `dataset` is the first and `row_count` the total. |
 | `GET /api/runs/{run_id}/lineage` | The [OpenLineage](lineage.md) events recorded for a run or a report start |
 | `GET /api/datasets/{dataset}/lineage` | What writes a dataset and what reads it |
 | `GET /api/lineage` | The whole org as nodes and edges, with where the latest runs and the YAML disagree |
