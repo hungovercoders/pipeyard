@@ -267,12 +267,59 @@ def test_idle_timeout_comes_from_pipeline_yaml(client, runner, app, example_yaml
     assert len(app.state.sweep_idle(time.time() + 61)) == 1
 
 
-def test_after_a_restart_the_idle_clock_starts_again(started, runner, settings):
-    """Usage is kept in memory. A new process must not stop apps it knows nothing about,
-    nor forget them: it counts them as used from when it first sees them."""
+def restart(settings, runner, headers):
     restarted = create_app(settings, runner)
     client = TestClient(restarted, follow_redirects=False)
-    client.headers.update(started.headers)
+    client.headers.update(headers)
+    return restarted, client
+
+
+def test_after_a_restart_an_unused_app_is_still_stopped_on_time(started, app, runner, settings):
+    """Last use is saved to S3, so a new process resumes each app's idle clock. Before, it
+    knew nothing of an app until someone opened it, and one nobody came back to ran until
+    its hard lifetime."""
+    used = time.time()
+    assert app.state.save_usage(used) == 1
+    assert app.state.save_usage(used + 30) == 0  # at most once a minute
+
+    restarted, _ = restart(settings, runner, started.headers)
+    assert restarted.state.adopt_reports() == 1
+    assert restarted.state.adopt_reports() == 0
+    sweep = restarted.state.sweep_idle
+    assert sweep(used + 299) == []  # the clock carried on from the saved time
+    assert len(sweep(used + 301)) == 1 and runner.apps == {}
+
+
+def test_an_app_never_saved_counts_from_when_it_started(started, runner, settings):
+    restarted, _ = restart(settings, runner, started.headers)
+    assert restarted.state.adopt_reports() == 1
+    assert restarted.state.sweep_idle(time.time() + 250) == []
+    assert len(restarted.state.sweep_idle(time.time() + 301)) == 1
+
+
+def test_an_open_socket_keeps_the_saved_time_fresh(started, app, org):
+    with started.websocket_connect(f"{APP}/ws"):
+        later = time.time() + 600
+        assert app.state.save_usage(later) == 1
+    used = app.state.storage.get_report_used(org, "fake-transactions", "transactions-dashboard")
+    assert used == later
+
+
+def test_stopped_apps_and_other_orgs_are_not_adopted(
+    started, client_for, runner, settings, example_yaml
+):
+    other = client_for("adopt-other")
+    register(other, example_yaml)
+    other.get(f"/api/runs/{other.post('/api/pipelines/fake-transactions/runs').json()['run_id']}")
+    assert other.post(f"{REPORT}/start").status_code == 200
+    assert other.post(f"{REPORT}/stop").status_code == 200
+    restarted, _ = restart(settings, runner, started.headers)
+    assert restarted.state.adopt_reports() == 1  # the running one; not the stopped one
+
+
+def test_an_app_this_process_first_sees_when_opened_counts_from_then(started, runner, settings):
+    """If adoption has not run or failed, an app is still picked up when someone opens it."""
+    restarted, client = restart(settings, runner, started.headers)
     sweep = restarted.state.sweep_idle
     assert sweep(time.time() + 9999) == []  # not seen yet: left alone
     assert client.get(REPORT).json()["status"] == "running"  # seen now

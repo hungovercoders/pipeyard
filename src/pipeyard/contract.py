@@ -366,6 +366,10 @@ def report_app_key(org_id: str, pipeline: str, slug: str) -> str:
     return f"{report_apps_prefix(org_id, pipeline)}{slug}.json"
 
 
+def report_used_key(org_id: str, pipeline: str, slug: str) -> str:
+    return f"{report_apps_prefix(org_id, pipeline)}{slug}.used"
+
+
 def data_contracts_prefix(org_id: str) -> str:
     return f"{org_prefix(org_id)}contracts/"
 

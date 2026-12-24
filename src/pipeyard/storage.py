@@ -230,6 +230,32 @@ class Storage:
         text = self._get(org_id, contract.report_app_key(org_id, pipeline, slug))
         return contract.ReportApp.model_validate_json(text) if text is not None else None
 
+    def list_report_apps(self, org_id: str) -> list[contract.ReportApp]:
+        prefix, s3 = f"{contract.org_prefix(org_id)}reports/", self._s3(org_id)
+        keys = [
+            obj["Key"]
+            for page in s3.get_paginator("list_objects_v2").paginate(
+                Bucket=self.bucket, Prefix=prefix
+            )
+            for obj in page.get("Contents", [])
+            if obj["Key"].endswith(".json")
+        ]
+        texts = (self._get(org_id, key) for key in keys)
+        return [contract.ReportApp.model_validate_json(t) for t in texts if t is not None]
+
+    # When a report was last used, as epoch seconds. Its own object, so noting use never
+    # races with a change to the app's record.
+
+    def put_report_used(self, org_id: str, pipeline: str, slug: str, when: float) -> None:
+        self._put(org_id, contract.report_used_key(org_id, pipeline, slug), str(when), "text/plain")
+
+    def get_report_used(self, org_id: str, pipeline: str, slug: str) -> float | None:
+        text = self._get(org_id, contract.report_used_key(org_id, pipeline, slug))
+        try:
+            return float(text) if text is not None else None
+        except ValueError:
+            return None
+
     # data contracts (ODCS documents, stored exactly as registered)
 
     def put_data_contract(self, org_id: str, dataset: str, text: str) -> None:

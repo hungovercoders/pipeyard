@@ -118,9 +118,9 @@ no open WebSocket and has had no request for `idle_timeout_seconds` (5 minutes b
 An open browser tab on a Streamlit-style app holds a WebSocket, so a dashboard someone is
 looking at is never stopped for being quiet.
 
-This is the one piece of pipeyard that runs on a clock. The usage notes are kept in
-memory, so if pipeyard restarts it treats each running app as used at the moment it next
-sees it. As a backstop, the mechanism that enforces a pipeline's timeout also stops a
+The same sweep that settles runs does this. When each app was last used is kept in memory
+and written to S3 about once a minute, so after a restart pipeyard resumes each running
+app's idle clock where it left off, to within that minute. As a backstop, the mechanism that enforces a pipeline's timeout also stops a
 report `lifetime_seconds` after it started (50 minutes at most), in use or not, because
 the app's S3 credentials last an hour.
 
