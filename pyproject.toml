@@ -17,6 +17,9 @@ dependencies = [
     "websockets>=14",
 ]
 
+[project.scripts]
+pipeyard = "pipeyard.cli:main"
+
 [dependency-groups]
 dev = ["pytest>=8.3", "ruff>=0.8"]
 infra = ["aws-cdk-lib>=2.170", "constructs>=10.4"]

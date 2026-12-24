@@ -59,7 +59,7 @@ class FakeProvider:
                         }
                         | provider.also_offers
                     )
-                elif self.path == "/jwks":
+                elif self.path in ("/jwks", "/.well-known/jwks"):  # the second is GitHub's
                     jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(provider.key.public_key()))
                     self._json({"keys": [{**jwk, "kid": "k1", "use": "sig", "alg": "RS256"}]})
                 else:

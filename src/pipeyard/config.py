@@ -71,6 +71,18 @@ class Settings:
     oidc_client_secret: str = field(default_factory=lambda: _env("PIPEYARD_OIDC_CLIENT_SECRET"))
     # The ID token claim that says which org the person belongs to.
     oidc_org_claim: str = field(default_factory=lambda: _env("PIPEYARD_OIDC_ORG_CLAIM", "org_id"))
+    # Deploying from GitHub Actions with no stored secret: which repositories may deploy,
+    # as JSON: {"owner/repo": {"org": "acme", "pipelines": ["orders-*"], "ref": "refs/heads/main"}}.
+    # ``pipelines`` (name patterns) and ``ref`` are optional. See docs/deploy-from-github.md.
+    github_deployers: str = field(default_factory=lambda: _env("PIPEYARD_GITHUB_DEPLOYERS"))
+    github_audience: str = field(
+        default_factory=lambda: _env("PIPEYARD_GITHUB_AUDIENCE", "pipeyard")
+    )
+    github_issuer: str = field(
+        default_factory=lambda: _env(
+            "PIPEYARD_GITHUB_ISSUER", "https://token.actions.githubusercontent.com"
+        )
+    )
     # Roles within an org. Off unless a claim is named: then people whose claim holds
     # editor_role may change things, and everyone else in the org may only look.
     role_claim: str = field(default_factory=lambda: _env("PIPEYARD_ROLE_CLAIM"))

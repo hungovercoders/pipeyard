@@ -33,6 +33,9 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write  # for the deploy check below: this job proves who it is to pipeyard
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -65,6 +68,42 @@ jobs:
       # runs pytest against it. The CDK template tests need Node, which the runner also
       # provides.
       - run: task test
+      # Deploying from GitHub Actions cannot be faked in a test: the token has to come from
+      # GitHub and be checked against GitHub's keys. So this job deploys to a pipeyard it
+      # starts here. A pull request from a fork gets no such token, so it skips these.
+      - name: Start pipeyard, trusting this repository for some pipelines
+        id: pipeyard
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          PIPEYARD_GITHUB_DEPLOYERS: '{"${{ github.repository }}": {"org": "ci", "pipelines": ["fake-*"]}}'
+        run: |
+          task setup
+          nohup uv run uvicorn --factory pipeyard.app:create_app --port 8000 > pipeyard.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/healthz && break; sleep 1; done
+          sed 's/^name: .*/name: not-on-the-list/' examples/pipelines/fake-transactions/pipeline.yaml > other.yaml
+      - name: Deploy with this job's own identity
+        if: steps.pipeyard.outcome == 'success'
+        uses: ./
+        with:
+          url: http://127.0.0.1:8000
+          file: examples/pipelines/fake-transactions/pipeline.yaml
+      - name: Try to deploy a pipeline this repository was not given
+        id: refused
+        if: steps.pipeyard.outcome == 'success'
+        continue-on-error: true
+        uses: ./
+        with:
+          url: http://127.0.0.1:8000
+          file: other.yaml
+      - name: That must have been refused
+        if: steps.pipeyard.outcome == 'success'
+        run: |
+          test "${{ steps.refused.outcome }}" = "failure"
+          grep -c "POST /api/pipelines" pipeyard.log
+          grep "POST /api/pipelines" pipeyard.log | grep -q " 201" && grep "POST /api/pipelines" pipeyard.log | grep -q " 403"
+      - name: pipeyard log
+        if: failure() && steps.pipeyard.outcome != 'skipped'
+        run: cat pipeyard.log
       - name: Emulator logs
         if: failure()
         run: docker compose logs aws

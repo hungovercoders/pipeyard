@@ -43,6 +43,7 @@ class PipeyardStack(Stack):
         oidc_org_claim: str | None = None,
         role_claim: str | None = None,
         editor_role: str | None = None,
+        github_deployers: str | None = None,
         openlineage_url: str | None = None,
         **kwargs,
     ) -> None:
@@ -263,6 +264,8 @@ class PipeyardStack(Stack):
                     "PIPEYARD_SECURE_COOKIES": "true" if certificate else "false",
                     "PIPEYARD_INSECURE_HTTP": "false" if certificate else "true",
                     # Roles are off unless a claim is named; then only editors change things.
+                    # Repositories whose GitHub Actions workflows may deploy, as JSON.
+                    "PIPEYARD_GITHUB_DEPLOYERS": github_deployers or "",
                     "PIPEYARD_ROLE_CLAIM": role_claim or "",
                     "PIPEYARD_EDITOR_ROLE": editor_role or "editor",
                 },
