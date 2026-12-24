@@ -222,6 +222,7 @@ class Rule:
     operators: dict = field(default_factory=dict)
     skipped: str | None = None
     kind: str = "unique"  # what sort of test it is, for lineage: a metric name or custom_sql
+    scope: str = "run"  # "dataset": over every committed run with this one, not this one alone
 
     def requirement(self) -> str:
         unit = "%" if self.percent else ""
@@ -417,6 +418,13 @@ def rules(contract: DataContract, dataset: str) -> list[Rule]:
                 errors.append(str(e))
                 continue
             name = q.name or q.id or q.metric or q.rule or f"{q.kind} rule"
+            try:
+                rule.scope = _scope(q, where)
+            except ValueError as e:
+                errors.append(str(e))
+                continue
+            if rule.scope == "dataset":
+                rule.summary += " across the whole dataset"
             rule.label = f"'{name}'{on}"
             rule.kind = "custom_sql" if q.kind == "sql" else (q.metric or q.rule or "custom")
             rule.column = prop.column if prop else None
@@ -429,14 +437,70 @@ def rules(contract: DataContract, dataset: str) -> list[Rule]:
     return out
 
 
+def _scope(q: Quality, where: str) -> str:
+    """What a rule looks at: this run alone (the default), or the whole dataset.
+
+    ODCS has no key for this, so it is read from the rule's ``customProperties``, the
+    standard's place for anything of an organisation's own: ``property: scope`` with
+    ``value: dataset``.
+    """
+    custom = (q.model_extra or {}).get("customProperties")
+    for entry in custom if isinstance(custom, list) else []:
+        if isinstance(entry, dict) and entry.get("property") == "scope":
+            if entry.get("value") not in ("run", "dataset"):
+                raise ValueError(
+                    f"{where}.customProperties: scope must be 'run' or 'dataset', "
+                    f"not '{entry.get('value')}'"
+                )
+            return entry["value"]
+    return "run"
+
+
+UNIT_SECONDS = {
+    **dict.fromkeys(("min", "minute", "minutes"), 60),
+    **dict.fromkeys(("h", "hr", "hour", "hours"), 3600),
+    **dict.fromkeys(("d", "day", "days"), 86400),
+    **dict.fromkeys(("w", "week", "weeks"), 7 * 86400),
+    **dict.fromkeys(("y", "yr", "year", "years"), 365 * 86400),
+}
+
+
+def freshness(contract: DataContract) -> dict | None:
+    """How often the contract says new data arrives: its ``frequency`` service level.
+
+    ``seconds`` is None if pipeyard cannot tell how long that is, with the reason in
+    ``note``. Service levels are otherwise stored and not acted on.
+    """
+    levels = (contract.model_extra or {}).get("slaProperties")
+    for level in levels if isinstance(levels, list) else []:
+        if not isinstance(level, dict) or level.get("property") != "frequency":
+            continue
+        value, unit = level.get("value"), str(level.get("unit") or "").lower()
+        number = isinstance(value, int | float) and not isinstance(value, bool) and value > 0
+        if number and unit in UNIT_SECONDS:
+            return {"every": f"{_show(value)} {unit}", "seconds": value * UNIT_SECONDS[unit]}
+        return {
+            "every": f"{value} {unit}".strip(),
+            "seconds": None,
+            "note": "not monitored: give a number as value, and a unit of min, h, d, w or y",
+        }
+    return None
+
+
 def check(contract: DataContract, dataset: str, out) -> tuple[list[str], list[str]]:
     """Compare what a run wrote with the contract: (problems, warnings)."""
     problems, warnings, _ = check_all(contract, dataset, out)
     return problems, warnings
 
 
-def check_all(contract: DataContract, dataset: str, out) -> tuple[list[str], list[str], list[dict]]:
+def check_all(
+    contract: DataContract, dataset: str, out, whole=None
+) -> tuple[list[str], list[str], list[dict]]:
     """Compare what a run wrote with the contract: (problems, warnings, assertions).
+
+    ``whole`` is the same kind of object as ``out`` over the run together with every
+    committed run of the dataset. Rules of dataset scope are evaluated on it; without it
+    they are evaluated on the run alone.
 
     ``assertions`` lists every test made, passed or not, in the shape of OpenLineage's
     data quality assertions facet.
@@ -499,29 +563,35 @@ def check_all(contract: DataContract, dataset: str, out) -> tuple[list[str], lis
     runnable = [
         r for r in rules(contract, dataset) if not r.skipped and set(r.columns) <= set(columns)
     ]
-    library = {f"rule_{i}": r for i, r in enumerate(runnable) if r.expression}
     results: dict[int, object] = {}
     failures: dict[int, str] = {}
+    sources = {"run": out, "dataset": whole or out}
+    totals = {"run": total}
 
-    def evaluate(batch: dict[str, Rule]) -> None:
-        values = out.aggregates({k: r.expression for k, r in batch.items()})
+    def evaluate(source, batch: dict[str, Rule]) -> None:
+        values = source.aggregates({k: r.expression for k, r in batch.items()})
         for key, rule in batch.items():
             results[id(rule)] = values[key]
 
-    try:
-        evaluate(library)
-    except duckdb.Error:
-        for key, rule in library.items():  # find which rule cannot be evaluated
-            try:
-                evaluate({key: rule})
-            except duckdb.Error as e:
-                failures[id(rule)] = str(e).splitlines()[0]
-    for rule in runnable:
-        if rule.query:
-            try:
-                results[id(rule)] = out.scalar(rule.query)
-            except duckdb.Error as e:
-                failures[id(rule)] = str(e).splitlines()[0]
+    for scope, source in sources.items():
+        mine = [r for r in runnable if r.scope == scope]
+        library = {f"rule_{i}": r for i, r in enumerate(mine) if r.expression}
+        try:
+            if scope not in totals and mine:
+                totals[scope] = source.aggregates({"total": "count(*)"})["total"]
+            evaluate(source, library)
+        except duckdb.Error:
+            for key, rule in library.items():  # find which rule cannot be evaluated
+                try:
+                    evaluate(source, {key: rule})
+                except duckdb.Error as e:
+                    failures[id(rule)] = str(e).splitlines()[0]
+        for rule in mine:
+            if rule.query:
+                try:
+                    results[id(rule)] = source.scalar(rule.query)
+                except duckdb.Error as e:
+                    failures[id(rule)] = str(e).splitlines()[0]
 
     for rule in runnable:
         message, found = None, None
@@ -535,7 +605,8 @@ def check_all(contract: DataContract, dataset: str, out) -> tuple[list[str], lis
                 if hasattr(value, "is_integer") or not isinstance(value, bool | int):
                     value = value if isinstance(value, bool) else float(value)
                 if rule.percent:
-                    value = 100 * value / total if total else 0.0
+                    of = totals.get(rule.scope) or 0
+                    value = 100 * value / of if of else 0.0
                 found = f"{_show(value)}{'%' if rule.percent else ''}"
                 if not rule.holds(value):
                     message = (

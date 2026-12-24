@@ -25,6 +25,8 @@
   <div><dt>Version</dt><dd class="mono">{{ c.version }}</dd></div>
   {% if c.status %}<div><dt>Status</dt><dd>{{ c.status }}</dd></div>{% endif %}
   <div><dt>Standard</dt><dd>ODCS <span class="mono">{{ c.api_version }}</span></dd></div>
+  {% set f = dataset.freshness %}
+  {% if f %}<div><dt>Freshness</dt><dd>new data every {{ f.expected_every }}{% if f.stale %} · <span class="status failed">stale</span>{% if f.due_by %} since {{ f.due_by.strftime("%Y-%m-%d %H:%M") }} UTC{% else %}: no successful run yet{% endif %}{% elif f.stale is none %} · <span class="sub">{{ f.note }}</span>{% else %} · <span class="status succeeded">fresh</span> until {{ f.due_by.strftime("%Y-%m-%d %H:%M") }} UTC{% endif %}</dd></div>{% endif %}
 </dl>
 {% if c.purpose %}<p class="sub" style="margin-top: 12px">{{ c.purpose }}</p>{% endif %}
 <div class="card scroll" style="margin-top: 12px">

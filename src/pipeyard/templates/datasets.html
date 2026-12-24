@@ -12,7 +12,7 @@
       <td class="mono"><a href="/datasets/{{ d.dataset }}">{{ d.dataset }}</a></td>
       <td class="num">{{ d.runs }}</td>
       <td class="num">{{ "{:,}".format(d.row_count) }}</td>
-      <td>{{ d.updated_at.strftime("%Y-%m-%d %H:%M:%S") if d.updated_at else "–" }}</td>
+      <td>{{ d.updated_at.strftime("%Y-%m-%d %H:%M:%S") if d.updated_at else "–" }}{% if d.freshness and d.freshness.stale %} <span class="status failed" title="Its contract expects new data every {{ d.freshness.expected_every }}">stale</span>{% endif %}</td>
       <td>{% for p in producers.get(d.dataset, []) %}<a href="/pipelines/{{ p.name }}">{{ p.name }}</a>{{ ", " if not loop.last }}{% else %}–{% endfor %}</td>
       <td>{% if d.contract %}{{ d.contract.name }} <span class="chip mono">v{{ d.contract.version }}</span>{% else %}<span class="sub">none</span>{% endif %}</td>
     </tr>
