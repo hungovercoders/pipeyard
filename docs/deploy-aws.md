@@ -137,8 +137,10 @@ minute; and a report in continuous use is still restarted every 50 minutes, beca
 credentials expire. The traffic between pipeyard and a report task stays inside the VPC
 but is plain HTTP.
 
-**One task definition revision per run or report start.** Harmless, but they accumulate in
-ECS.
+**A task definition per pipeline and per report.** pipeyard registers a new revision only
+when the image, the size or the stack's own template has changed, so revisions grow with
+edits, not with runs. Old revisions are left in place: removing them would need a
+permission over every task definition in the account.
 
 **A single pipeyard task.** A redeploy causes a brief gap in the UI. Runs in flight are
 not lost: their records are in S3 and are settled on the next read.

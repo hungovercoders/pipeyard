@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from pipeyard import storage
 from pipeyard.auth import Auth, AuthError
 from pipeyard.config import Settings
-from pipeyard.runner import TIMEOUT_EXIT_CODE, FargateRunner, Job
+from pipeyard.runner import FINGERPRINT_TAG, TIMEOUT_EXIT_CODE, FargateRunner, Job
 
 AWS = Settings(
     mode="aws",
@@ -68,6 +68,7 @@ def test_fargate_start_copies_the_template_and_tags_the_run(ecs, example_yaml):
         {"taskDefinition": "pipeyard-template"},
     )
     expected_containers = [dict(template_containers[0], image=spec.image), template_containers[1]]
+    stub.add_client_error("describe_task_definition", "ClientException")  # no revision yet
     stub.add_response(
         "register_task_definition",
         {"taskDefinition": {"taskDefinitionArn": "arn:td:7"}},
@@ -81,7 +82,11 @@ def test_fargate_start_copies_the_template_and_tags_the_run(ecs, example_yaml):
             "executionRoleArn": "arn:aws:iam::111111111111:role/exec",
             "volumes": [{"name": "tmp"}],
             "runtimePlatform": ANY,
-            "tags": ANY,
+            "tags": [
+                {"key": "org_id", "value": "acme"},
+                {"key": "pipeline", "value": "fake-transactions"},
+                {"key": "pipeyard_definition", "value": ANY},
+            ],
         },
     )
     stub.add_response(
@@ -117,6 +122,91 @@ def test_fargate_start_copies_the_template_and_tags_the_run(ecs, example_yaml):
     assert FargateRunner(AWS, client).start(spec, "acme", "r1", {"ORG_ID": "acme"}) == TASK
 
 
+TEMPLATE = {
+    "taskDefinition": {
+        "containerDefinitions": [{"name": "pipeline", "image": "busybox"}, {"name": "timeout"}],
+        "executionRoleArn": "arn:x",
+    }
+}
+RAN = {"tasks": [{"taskArn": TASK}], "failures": []}
+
+
+def start_and_capture(stub, client, job, *, latest=None, template=TEMPLATE):
+    """One start. ``latest`` is the family's newest revision, or None if there is none.
+    Returns the fingerprint tag it registered with, or None if it registered nothing."""
+    captured = {}
+    stub.add_response("describe_task_definition", template, {"taskDefinition": "pipeyard-template"})
+    family = {"taskDefinition": f"pipeyard-acme-{job.name}", "include": ["TAGS"]}
+    reused = latest is not None and latest.pop("_reused", False)
+    if latest is None:
+        stub.add_client_error("describe_task_definition", "ClientException", expected_params=family)
+    else:
+        stub.add_response("describe_task_definition", latest, family)
+    if not reused:
+        stub.add_response(
+            "register_task_definition", {"taskDefinition": {"taskDefinitionArn": "arn:td:new"}}
+        )
+    expected_arn = "arn:td:old" if reused else "arn:td:new"
+    stub.add_response(
+        "run_task",
+        RAN,
+        {"cluster": ANY, "taskDefinition": expected_arn, "launchType": ANY, "overrides": ANY,
+         "tags": ANY, "networkConfiguration": ANY},
+    )  # fmt: skip
+    real = client.register_task_definition
+    client.register_task_definition = lambda **kw: captured.update(kw) or real(**kw)
+    try:
+        assert FargateRunner(AWS, client).start(job, "acme", "r1", {}) == TASK
+    finally:
+        client.register_task_definition = real
+    return next((t["value"] for t in captured.get("tags", []) if t["key"] == FINGERPRINT_TAG), None)
+
+
+def revision(fingerprint, *, reused, status="ACTIVE"):
+    return {
+        "taskDefinition": {"taskDefinitionArn": "arn:td:old", "status": status},
+        "tags": [{"key": FINGERPRINT_TAG, "value": fingerprint}],
+        "_reused": reused,
+    }
+
+
+def test_fargate_reuses_the_task_definition_until_something_changes(ecs):
+    """Registering a revision for every run piled them up without limit."""
+    client, stub = ecs
+    job = Job("p", "repo/img:1", 256, 512, 600)
+    first = start_and_capture(stub, client, job)
+    assert first  # nothing registered before: registers, with a fingerprint
+
+    # The same job again: the latest revision carries that fingerprint, so it is used as is.
+    assert start_and_capture(stub, client, job, latest=revision(first, reused=True)) is None
+
+    # A new image, a new size, or a redeployed template each register a new revision.
+    changed = [
+        (Job("p", "repo/img:2", 256, 512, 600), TEMPLATE),
+        (Job("p", "repo/img:1", 512, 1024, 600), TEMPLATE),
+        (job, {"taskDefinition": {**TEMPLATE["taskDefinition"], "executionRoleArn": "arn:y"}}),
+    ]
+    for new_job, template in changed:
+        again = start_and_capture(
+            stub, client, new_job, latest=revision(first, reused=False), template=template
+        )
+        assert again and again != first
+
+    # The timeout is passed at run time, not baked in, so changing it registers nothing.
+    longer = Job("p", "repo/img:1", 256, 512, 900)
+    assert start_and_capture(stub, client, longer, latest=revision(first, reused=True)) is None
+
+
+def test_fargate_does_not_reuse_a_deregistered_or_untagged_revision(ecs):
+    client, stub = ecs
+    job = Job("p", "repo/img:1", 256, 512, 600)
+    first = start_and_capture(stub, client, job)
+    inactive = revision(first, reused=False, status="INACTIVE")
+    assert start_and_capture(stub, client, job, latest=inactive) == first
+    untagged = {"taskDefinition": {"taskDefinitionArn": "arn:td:old", "status": "ACTIVE"}}
+    assert start_and_capture(stub, client, job, latest=untagged) == first
+
+
 def test_fargate_start_reports_capacity_failures(ecs, example_yaml):
     client, stub = ecs
     stub.add_response(
@@ -128,6 +218,7 @@ def test_fargate_start_reports_capacity_failures(ecs, example_yaml):
             }
         },
     )
+    stub.add_client_error("describe_task_definition", "ClientException")
     stub.add_response("register_task_definition", {"taskDefinition": {"taskDefinitionArn": "a"}})
     stub.add_response(
         "run_task", {"tasks": [], "failures": [{"reason": "Capacity is unavailable"}]}
@@ -200,6 +291,7 @@ def test_fargate_report_app_is_reachable_only_through_the_report_security_group(
             }
         },
     )
+    stub.add_client_error("describe_task_definition", "ClientException")  # no revision yet
     stub.add_response(
         "register_task_definition",
         {"taskDefinition": {"taskDefinitionArn": "arn:td:1"}},
