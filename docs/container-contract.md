@@ -39,6 +39,9 @@ outputs:
   - dataset: transactions          # ^[a-z][a-z0-9_]{0,62}$ ; exactly one in v0
 inputs:                            # optional; at most one in v0
   - dataset: raw_events
+retention:                         # optional; without it every run is kept
+  runs: 30                         # keep the newest 30 successful runs
+  days: 90                         # and drop any run that finished over 90 days ago
 reports:                           # optional
   - name: Sales dashboard          # shown in the UI; its lower-case-with-dashes form is the URL slug
     image: <ecr-or-local-image>    # a web app
@@ -63,6 +66,29 @@ YAML is valid:
   the moment of the trigger, and the task needs time to start before the timeout counts.
 - `lifetime_seconds` is capped at 3000 for the same reason.
 - Report names must be unique within a pipeline.
+
+### Retention
+
+Without `retention`, pipeyard keeps every run for ever. With it, older runs of this pipeline
+are deleted, each with its Parquet, its record and its lineage events. Give `runs`, `days`,
+or both; a run is dropped as soon as either says so.
+
+- `runs` counts successful runs only, so a streak of failures never pushes good data out.
+  Failed runs older than the oldest kept successful run go with it.
+- The latest successful run is always kept, however old.
+- Retention is applied when a run of the pipeline is settled, not on a clock. A pipeline
+  that never runs again keeps what it has.
+
+## Deleting
+
+| What | How | What goes |
+|---|---|---|
+| A run | `DELETE /api/runs/{run_id}`, or **Delete** on its row | Its Parquet, its record and its lineage events. The dataset's row count follows. |
+| A dataset | `DELETE /api/datasets/{dataset}`, or **Delete** on its page | Every run that wrote it, any other files under it, and its data contract |
+| A pipeline | `DELETE /api/pipelines/{name}`, or **Delete** on its page | The definition, and its reports, which are stopped first. Its runs and its dataset are kept; delete the dataset too if you want the data gone. |
+
+Nothing can be deleted while a run is in progress: the answer is HTTP 409, and the button is
+greyed out. Deleting cannot be undone: the bucket the stack creates is not versioned.
 
 ## Pipeline containers
 

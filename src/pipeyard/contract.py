@@ -110,6 +110,19 @@ class Report(_Strict):
         return self
 
 
+class Retention(_Strict):
+    """What to keep of a pipeline's runs. The latest successful run is always kept."""
+
+    runs: int | None = Field(default=None, ge=1)  # keep this many successful runs
+    days: int | None = Field(default=None, ge=1)  # drop runs that finished longer ago
+
+    @model_validator(mode="after")
+    def _check(self) -> "Retention":
+        if self.runs is None and self.days is None:
+            raise ValueError("give runs, days, or both")
+        return self
+
+
 class PipelineSpec(_Strict):
     name: str = Field(pattern=PIPELINE_NAME)
     image: str = Field(pattern=IMAGE, max_length=255)
@@ -120,6 +133,7 @@ class PipelineSpec(_Strict):
     inputs: list[DatasetRef] = Field(default_factory=list, max_length=1)
     outputs: list[DatasetRef] = Field(min_length=1, max_length=1)
     reports: list[Report] = Field(default_factory=list)
+    retention: Retention | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "PipelineSpec":
@@ -340,8 +354,16 @@ def output_prefix(org_id: str, dataset: str, run_id: str) -> str:
     return f"{dataset_prefix(org_id, dataset)}run={run_id}/"
 
 
+def pipeline_prefix(org_id: str, name: str) -> str:
+    return f"{pipelines_prefix(org_id)}{name}/"
+
+
+def report_apps_prefix(org_id: str, pipeline: str) -> str:
+    return f"{org_prefix(org_id)}reports/{pipeline}/"
+
+
 def report_app_key(org_id: str, pipeline: str, slug: str) -> str:
-    return f"{org_prefix(org_id)}reports/{pipeline}/{slug}.json"
+    return f"{report_apps_prefix(org_id, pipeline)}{slug}.json"
 
 
 def data_contracts_prefix(org_id: str) -> str:
